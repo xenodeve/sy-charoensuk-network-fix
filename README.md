@@ -3,8 +3,8 @@
 ชุดสคริปต์และคู่มือแก้ปัญหาเน็ตหอพัก **S.Y. Charoensuk** (รวมถึงหอพัก/เครือข่ายอื่นที่มีปัญหา **Discord Voice ติด `RTC Connecting`**, **Roblox ติด `Timeout`**, **Valorant / เกม FPS เซิร์ฟเวอร์ต่างประเทศกระตุกหรือมี Packet Loss**, และ **Bufferbloat ตอนโหลดเต็มสปีด**) ด้วยการจูน **Cloudflare WARP (WireGuard → Bangkok `BKK` UDP Port `500`)**
 
 > **ทำไมต้องใช้ชุดจูนนี้? (ผลตรวจสอบจากข้อมูลจริง):**
-> - **ปัญหาที่เจอบนเน็ตหอเดิม:** แม้สาย LAN และสปีดจะวิ่งได้ ~100/100 Mbps แต่ **Discord Voice (`RTC Connecting`)**, **Roblox (`Timeout`)**, และเกมที่ใช้ UDP หลายพอร์ต/เซิร์ฟเวอร์ต่างประเทศอย่าง **Valorant / เกม FPS** ใช้งานจริงไม่เสถียรหรือต่อไม่ติด รวมถึงเกิด Bufferbloat สูงถึง `110.66 ms` (P95, สูงสุด `287.9 ms`) เมื่อโหลดเต็มท่อ 100 Mbps
-> - **สิ่งที่ WARP (`WireGuard | 188.114.98.1:500` โซน `BKK`) ช่วยแก้:** รวบการเชื่อมต่อทั้งหมดลง **อุโมงค์ UDP เส้นเดียวบนพอร์ตมาตรฐาน `500`** เข้าศูนย์ Cloudflare กรุงเทพฯ (`4–5 ms`) เพื่อเลี่ยงข้อจำกัด NAT/Firewall/UDP filtering และปัญหา Routing ไปเซิร์ฟเวอร์เกมของเครือข่ายต้นทาง **โดยไม่เพิ่มปิงไปสิงคโปร์** (`32.4 ms` vs `32.7 ms` ตรง, `0.00%` UDP loss ทั้งคู่) และช่วยลด Download Bufferbloat P95 ลงเกือบครึ่ง (`110.66 ms` → `60.73 ms`)
+> - **ต้นตอที่ยืนยันได้จาก STUN Diagnostic:** เมื่อยิงแพ็กเก็ตจาก **Local UDP Socket เดียวกัน (`Port 59209`)** ไปปลายทางต่างกัน พบว่าเราเตอร์หอส่งออก **3 Public IP คนละวงพร้อมกัน** (ชี้ชัดว่ามีการทำ **Multi-WAN Load Balancing แบบ `both-addresses` (Hash จาก `src-ip + dst-ip`)** ไม่ใช่ `src-address`) ส่งผลให้แอปที่ใช้หลายเซิร์ฟเวอร์อย่าง **Discord Voice (`RTC Connecting`)**, **Roblox (`Timeout`)**, และเกมออนไลน์ถูกส่งออกคนละ IP ระหว่าง Auth/Control Server กับ Voice/Game Server
+> - **สิ่งที่ WARP (`WireGuard | 188.114.98.1:500` โซน `BKK`) ช่วยแก้:** รวบการเชื่อมต่อทั้งหมดส่งไปยัง **Destination IP เดียว (`188.114.98.1:500`)** ทำให้เราเตอร์หอล็อกเครื่องเราไว้บน WAN เส้นเดียวตลอดเวลา แก้ปัญหา Discord/Roblox ได้ทันที โดยเพิ่มปิงไปสิงคโปร์เพียง ~`2.7 ms` (`32.4 ms` vs `29.7 ms` ตรง, `0.00%` UDP loss จาก 1,200 แพ็กเก็ตเท่ากัน) และยังวิ่งเต็มสปีด ~`100/100 Mbps`
 
 ---
 
@@ -38,6 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-ro
 | :--- | :--- |
 | [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | ติดตั้ง Cloudflare WARP (ถ้ายังไม่มี) + จูนค่าแนะนำ (`188.114.98.1:500`) ให้จบในครั้งเดียว |
 | [`scripts/auto-tune-best-route.ps1`](scripts/auto-tune-best-route.ps1) | **สคริปต์ Auto-Tune ครบวงจร:** สแกน IP → คัดกรองพอร์ต → เทส Real UDP 10Hz + เช็ก log `NetworkDegraded` → **เลือกและตั้งค่าเส้นทางที่ดีที่สุดให้อัตโนมัติ** (ใช้ได้กับทุกหอ/ทุก ISP) |
+| [`scripts/check-nat-multiwan.ps1`](scripts/check-nat-multiwan.ps1) | ตรวจจับ **Multi-WAN `both-addresses` / Symmetric NAT** ด้วย RFC 5389 STUN จาก Local UDP Socket เดียวกัน (ใช้เวลา 3 วินาที) |
 | [`scripts/discover-endpoints.ps1`](scripts/discover-endpoints.ps1) | สแกน 220 IP Cloudflare (Phase 1) + เทส Baseline Ping 3 นาที (`-RunBaseline`) + คัดกรอง Handshake/Port (Phase 2) |
 | [`scripts/switch-route.ps1`](scripts/switch-route.ps1) | สลับเส้นทางเร็วระหว่าง `BKK-Primary` (`188.114.98.1:500`), `BKK-Backup` (`188.114.99.200:2408`) และ `SIN-MASQUE` (ค่าเริ่มต้นที่เสถียร) |
 | [`scripts/benchmark-routes.ps1`](scripts/benchmark-routes.ps1) | ทดสอบ 6 เส้นทาง (เส้นทางละ 3 นาที) + เช็ก `NetworkDegraded` ใน Log + จัดอันดับและเลือกตัวที่ชนะอัตโนมัติ |

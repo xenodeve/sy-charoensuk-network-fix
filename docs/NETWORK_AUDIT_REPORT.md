@@ -1,4 +1,4 @@
-# รายงานตรวจสอบเครือข่ายหอพัก (Black-Box Network Probing), ผล Benchmark ครบทุกเฟส และการปรับจูน Cloudflare WARP
+# รายงานตรวจสอบเครือข่ายหอพัก (Black-Box Network Forensics), ผล Benchmark ครบทุกเฟส และการปรับจูน Cloudflare WARP
 
 **วันที่จัดทำ:** 30 พฤศจิกายน 2026  
 **สภาพแวดล้อม:** Windows Desktop (`Ethernet 2` `192.168.0.x`, Metric `25` → Gateway `192.168.0.1`)  
@@ -8,52 +8,54 @@
 
 ## 1. สรุปผู้บริหาร (Executive Summary)
 
-จากการตรวจสอบเชิงลึกและทดลองพิสูจน์สมมติฐานด้วยข้อมูลจริงบนเครื่องลูกข่าย พบข้อสรุปที่ยืนยันได้ดังนี้:
+จากการตรวจสอบเชิงลึกด้วยชุดทดสอบ Black-Box Probing และการยืนยันผลด้วย **RFC 5389 STUN จาก Local UDP Socket เดียวกัน** พบข้อสรุปที่ยืนยันได้ด้วยข้อมูลจริงดังนี้:
 
 1. **สาย LAN และ Switch ภายในตึกอยู่ในเกณฑ์ดีมาก:** ปิงไป Gateway หอ (`192.168.0.1`) นิ่ง `0.0 ms`, `0.00% loss` ตลอด 180 วินาที และได้ความเร็วสมมาตร ~`100/100 Mbps` (`104.59 / 107.95 Mbps`)
-2. **ปัญหาที่เกิดขึ้นจริงบนเน็ตหอพักเดิม:**
-   - **Discord Voice (`RTC Connecting`)** และ **Roblox (`Timeout`)** ไม่สามารถเชื่อมต่อใช้งานได้ตามปกติ
-   - **เกม FPS / แอป Real-time เซิร์ฟเวอร์ต่างประเทศ (เช่น Valorant)** มีอาการไม่เสถียร/Packet Loss บนทราฟฟิก UDP บางกลุ่มหรือบางเส้นทาง
-   - **Bufferbloat เมื่อโหลดเต็มสปีด 100 Mbps:** ค่า Download Latency 95th %ile พุ่งถึง **`110.66 ms`** (สูงสุด `287.9 ms`) บ่งชี้ว่ามีการจำกัดสปีดต่อห้อง ~100 Mbps โดยไม่ได้เปิด SQM (`FQ-CoDel` / `CAKE`)
-   - **ความไวต่อพอร์ต UDP:** แม้เมื่อเปิด WARP แล้ว การใช้พอร์ต UDP ไม่มาตรฐานอย่าง `2408` และ `3476` ยังเกิด `NetworkDegraded` / `Unstable` บ่อย (`9/12`–`10/18` รอบ) และเกิดปิงกระโดด `187 ms` ใน Valorant แต่พอร์ตมาตรฐาน **`UDP 500` (`188.114.98.1:500`)** นิ่งสนิท (`0/12` Unstable, `0` Spike > 80ms)
+2. **ต้นตอหลักที่ยืนยันได้ด้วยหลักฐานตรง (STUN Diagnostic):**
+   - หอพักใช้ระบบ **Multi-WAN Load Balancing แบบ Per-Destination (`both-addresses` / Hash จาก `src-ip + dst-ip`)** — ตรวจพบ **3 Public IP คนละวงพร้อมกัน** จากเครื่องเดียวกัน (รวมถึง 2 Public IP ที่ต่างกันเมื่อยิงจาก **Local UDP Socket เดียวกัน `Port 59209`** ไปยัง STUN Server คนละตัว)
+   - ส่งผลให้แอปพลิเคชันที่คุยกับหลายปลายทาง (เช่น **Discord Auth vs Voice Server**, **Roblox Matchmaker vs Game Server**, เกมออนไลน์) ถูกส่งออก **คนละ Public IP** จนติด **`RTC Connecting`** และ **`Timeout`**
+   - นอกจากนี้ยังพบ **Bufferbloat** เมื่อโหลดเต็มเพดาน ~100 Mbps (Single-run Download P95 `110.66 ms`, Max `287.9 ms`) และพบความไม่เสถียรบนพอร์ต UDP ไม่มาตรฐาน (`2408` / `3476`) เมื่อเทียบกับพอร์ต `500`
 3. **ผลลัพธ์หลังปรับจูนฝั่งเครื่องลูกข่ายด้วย Cloudflare WARP (`WireGuard | 188.114.98.1:500` โซน `BKK`):**
-   - **Discord Voice & Roblox** กลับมาใช้งานได้ปกติ
-   - **ไม่เพิ่ม Latency ไปสิงคโปร์:** Real UDP STUN 10Hz ได้ **`32.4 ms` (P99 `38.2 ms`, `0.00%` Loss, `0` Spike > 80ms)** เทียบเท่าการยิง UDP ตรง (`32.7 ms`, `0.00%` Loss)
-   - **ลด Download Bufferbloat เกือบครึ่ง:** 95th %ile ลดจาก **`110.66 ms`** → **`60.73 ms`** (Mean เพิ่มจาก `+15.66 ms` ลดเหลือ `+6.70 ms`)
+   - **แก้ปัญหา Multi-WAN สลับ IP ได้ตรงจุด:** เพราะ WARP ส่งแพ็กเก็ตทั้งหมดไปยัง **Destination IP เดียว (`188.114.98.1`)** ทำให้ Hash `both-addresses` ของเราเตอร์หอล็อกเครื่องไว้บน WAN เส้นเดียวตลอดเวลา → **Discord Voice & Roblox** กลับมาใช้งานได้ปกติ
+   - **Latency Overhead ต่ำมาก (เทียบ N=1,200 แพ็กเก็ตเท่ากัน):** Real UDP STUN 10Hz ได้ **`32.4 ms` (P99 `38.2 ms`, `0.00%` Loss, `0` Spike > 80ms)** เพิ่มจากเส้นทางตรง (`29.7 ms`, P99 `35.2 ms`, `0.00%` Loss) เพียง **~2.7 ms**
    - **ความเร็วสุทธิ:** ยังคงวิ่งได้ **`100.26 / 101.64 Mbps`** (ลดลงเพียง ~4–6%)
 
 ---
 
-## 2. การทำ Black-Box Network Reverse Engineering และการพิสูจน์หักล้างสมมติฐาน
+## 2. การทำ Black-Box Network Reverse Engineering และหลักฐานยืนยัน
 
-เนื่องจากผู้ใช้งานไม่มีสิทธิ์เข้าดูหน้าตั้งค่าเราเตอร์กลางของหอพัก เราจึงใช้วิธี **Black-Box Probing** ออกแบบการทดลองทีละชั้นเพื่อแยกตัวแปร **พร้อมทดสอบยืนยัน/หักล้างสมมติฐานที่ตั้งไว้ตอนแรกด้วยข้อมูลจริง** เพื่อไม่ให้สรุปเกินหลักฐาน:
+เนื่องจากผู้ใช้งานไม่มีสิทธิ์เข้าดูหน้าตั้งค่าเราเตอร์กลางของหอพัก เราจึงออกแบบการทดลองเป็นลำดับขั้นเพื่อพิสูจน์ข้อเท็จจริงและตัดข้อสันนิษฐานที่คลาดเคลื่อนออก:
 
-### ตารางสรุปขั้นตอนการตรวจสอบและผลลัพธ์ที่ยืนยันได้จริง
+### ตารางสรุปขั้นตอนการตรวจสอบและหลักฐานที่พบจริง
 
-| ขั้นตอนการตรวจสอบ | สิ่งที่ทำ (Probe / Method) | ผลลัพธ์ที่ได้จริง | ข้อสรุปที่ยืนยันได้ (และข้อจำกัด) |
+| ขั้นตอนการตรวจสอบ | สิ่งที่ทำ (Probe / Method) | ผลลัพธ์ที่ได้จริง | ข้อสรุปที่ยืนยันได้ |
 | :--- | :--- | :--- | :--- |
-| **1. Local Hop Isolation** | ยิง Ping ขนานไป Gateway (`192.168.0.1`) 180 วินาที | `0.0 ms`, `0.00% loss`, Max `3 ms` | ตัดปัญหาสาย LAN, Switch ในตึก และการ์ดแลนคอมออกได้ |
-| **2. Public IP Rotation Check (พิสูจน์หักล้างสมมติฐาน Multi-WAN)** | ปิด WARP แล้วเรียก `curl https://1.1.1.1/cdn-cgi/trace` สร้าง Connection ใหม่ **20 ครั้งติดกัน** | ออก **Public IP เดียวทั้ง 20/20 ครั้ง** (`colo=BKK` 20/20 ครั้ง) | **หักล้างสมมติฐาน Multi-WAN สลับ Public IP:** แพทเทิร์น 2:3 (`6ms`/`35ms`) ที่เห็นในไฟล์ Waveform ของหอปกติ มาจากตัว Waveform เองที่วนยิงหลาย endpoint (ไม่พบการสลับ Public IP ที่ชั้น HTTP) |
-| **3. Apples-to-Apples Real UDP STUN (ปิด WARP vs เปิด WARP)** | ยิง **RFC 5389 UDP STUN 10Hz** ไป `stun.l.google.com:19302` ทั้งแบบปิด WARP (300 แพ็กเก็ต) และเปิด WARP (1,200 แพ็กเก็ต) | **ปิด WARP:** `32.7 ms`, P99 `39.5 ms`, **`0.00%` Loss** / **เปิด WARP (`98.1:500`):** `32.4 ms`, P99 `38.2 ms`, **`0.00%` Loss** | **ชี้ชัดเรื่อง ICMP vs UDP:** ค่า `6.67%–7.22%` ICMP loss ตอนปิง `162.159.192.1`/`198.2` (SIN) เป็นพฤติกรรมเฉพาะเส้นทาง/ICMP rate-limit ของ anycast ไม่ได้แปลว่าทุก UDP flow ออกนอกประเทศเสีย 7% เสมอไป |
-| **4. Saturation Queue Profiling** | เทียบ Waveform Bufferbloat ช่วง Unloaded vs โหลดเต็ม 100 Mbps | หอปกติ: DL P95 `110.66 ms` (Max `287.9 ms`), Speed ตันที่ `104.6/108.0 Mbps` | **สอดคล้องกับ** การตั้ง Per-Room Rate Limiter ~100 Mbps แบบ Hard Queue โดยไม่เปิด SQM (`FQ-CoDel` / `CAKE`) |
-| **5. Protocol / Port Differential & Log Forensics** | ทดสอบ 30 คู่ Protocol/Port + แกะ `cfwarp_service_log.txt` (`NetworkDegraded`) + ยิง UDP 10Hz | พอร์ต `2408` / `3476` ขึ้น `Unstable` `9/12`–`10/18` และปิงกระโดด `187 ms` ใน Valorant แต่ **`UDP 500` (`188.114.98.1:500`) = `0/12` Unstable, `0` Degraded, `0` Spike > 80ms** | **บ่งชี้ว่า** เครือข่ายหอพักหรือ ISP มีพฤติกรรมจัดการ/Drop แพ็กเก็ต UDP บนบางพอร์ตหรือบาง Session ไม่เท่ากัน โดยพอร์ตมาตรฐาน IPsec (`500`) เสถียรกว่าพอร์ตไม่มาตรฐานอย่างชัดเจน |
+| **1. Local Hop Isolation** | ยิง Ping ไป Gateway (`192.168.0.1`) 180 วินาที | `0.0 ms`, `0.00% loss`, Max `3 ms` | ตัดปัญหาสาย LAN, Switch ในตึก และการ์ดแลนคอมออกได้ |
+| **2. Single-Destination HTTP Check** | ปิด WARP แล้วยิง `curl https://1.1.1.1/cdn-cgi/trace` **20 ครั้งติดกัน** (ปลายทาง IP เดียว) | ออก Public IP เดิม **`124.122.x.x`** ทั้ง **20/20 ครั้ง** | ยืนยันว่าเราเตอร์ **ไม่ได้สุ่มเปลี่ยน WAN แบบ Per-Port / Round-Robin** เมื่อปลายทางเป็น IP เดิม |
+| **3. Single-Socket Multi-STUN Proof (จุดชี้ขาด)** | ปิด WARP แล้วเปิด **Local UDP Socket เดียว (`Port 59209`)** ยิง RFC 5389 STUN ไป 2 เซิร์ฟเวอร์ (`Google STUN` vs `Cloudflare STUN`) | • ไป `1.1.1.1:443` → **`124.122.x.x`**<br>• ไป `74.125.250.129:19302` → **`171.97.x.x:59209`**<br>• ไป `162.159.207.0:3478` → **`27.130.x.x:59209`** | **ยืนยัน Multi-WAN แบบ `both-addresses` (src+dst IP hash):** เครื่องเดียวกัน + UDP Socket เดียวกัน แต่ปลายทางคนละ IP ถูกส่งออก **3 Public IP คนละวง!** (Mapped Port ตรงกัน `59209` จึงไม่ใช่ Symmetric NAT แบบสุ่มพอร์ต แต่เป็น Multi-WAN แยก Public IP ตาม Destination IP) |
+| **4. Equal-Sample Real UDP STUN (N=1,200 เท่ากัน)** | ยิง **RFC 5389 UDP STUN 10Hz** ฝั่งละ **1,200 แพ็กเก็ต (120 วินาที)** ทั้งแบบปิด WARP และเปิด WARP | **ปิด WARP:** `29.7 ms`, P99 `35.2 ms`, **`0.00%` Loss**<br>**WARP (`98.1:500`):** `32.4 ms`, P99 `38.2 ms`, **`0.00%` Loss** | **แยก ICMP ออกจาก UDP:** ค่า `6.67%–7.22%` ICMP loss เดิมตอนปิง `162.159.192.1`/`198.2` เป็น ICMP rate-limit/พฤติกรรมเฉพาะเส้นทาง ไม่ใช่ UDP loss ทั้งท่อ *(หมายเหตุ: เก็บข้อมูลช่วงตี 3–ตี 5 นอกช่วงพีค ควรเก็บเพิ่มช่วง 20:00–23:00)* |
+| **5. Protocol / Port Differential & Log Forensics** | ทดสอบ 30 คู่ Protocol/Port + แกะ `cfwarp_service_log.txt` (`NetworkDegraded`) | พอร์ต `2408` / `3476` ขึ้น `Unstable` `9/12`–`10/18` และปิงกระโดด `187 ms` ใน Valorant แต่ **`UDP 500` (`188.114.98.1:500`) = `0/12` Unstable, `0` Degraded, `0` Spike > 80ms** | พอร์ตมาตรฐาน `UDP 500` เสถียรกว่าพอร์ตไม่มาตรฐาน (`2408`, `3476`) บนเครือข่ายนี้อย่างชัดเจน |
 
-### กลไกที่แท้จริง: ทำไม Discord / Roblox / เกมถึงพัง และทำไม WARP จึงแก้ได้?
-- **สาเหตุที่เป็นไปได้มากที่สุด (เมื่อไม่มีสิทธิ์ดู Config เราเตอร์):** อาการที่ Discord Voice (`RTC Connecting`) และ Roblox (`Timeout`) ต่อไม่ติด ในขณะที่ single-flow UDP STUN ผ่านได้ปกติ และพอร์ต UDP `2408`/`3476` แกว่งหนักกว่าพอร์ต `500` สอดคล้องกับปัญหา **การกรอง/Drop ทราฟฟิก UDP บางพอร์ต, พฤติกรรม NAT/Firewall ที่เข้มงวด (เช่น Symmetric NAT หรือ Conntrack Limit/Timeout), หรือปัญหา Routing ไปยัง ASN เฉพาะของเซิร์ฟเวอร์เกม**
-- **เหตุผลที่ Cloudflare WARP (`WireGuard | 188.114.98.1:500`) แก้ได้ผล:** แทนที่แอปและเกมจะต้องเปิด UDP หลายพอร์ตและวิ่งผ่าน Routing/Firewall ของหอพักโดยตรง WARP จะ **ห่อหุ้มทราฟฟิกทั้งหมด (Encapsulation) ลงในอุโมงค์ UDP เพียงเส้นเดียวบนพอร์ต `500`** ไปยัง Cloudflare กรุงเทพฯ (`4–5 ms`) แล้วส่งต่อไปยังเซิร์ฟเวอร์เกมผ่านโครงข่ายของ Cloudflare แทน จึงเลี่ยงข้อจำกัดพอร์ต/NAT/Routing เฉพาะปลายทางได้โดยไม่เพิ่มปิงไปสิงคโปร์
+### กลไกที่ยืนยันได้: ทำไม Discord / Roblox พัง และทำไม WARP จึงแก้ได้?
+- **ผลจาก `both-addresses` Multi-WAN:** เมื่อแอปอย่าง Discord หรือ Roblox คุยกับเซิร์ฟเวอร์ควบคุม (Auth/Gateway IP `A`) เราเตอร์จะส่งออก **WAN #1 (`124.122.x.x`)** แต่พอเปิดการเชื่อมต่อเสียง/เกมไปยัง Voice/Game Server (IP `B`) เราเตอร์จะแฮชไปออก **WAN #2 (`171.97.x.x`)** หรือ **WAN #3 (`27.130.x.x`)** — แม้จะใช้ Local UDP Socket เดียวกันก็ตาม ทำให้เซิร์ฟเวอร์ปลายทางเห็นคนละ Public IP ระหว่าง Control Plane กับ Media Plane หรือระหว่าง STUN/ICE กับ Voice Server
+- **เหตุผลที่ WARP (`188.114.98.1:500`) แก้ได้:** ทราฟฟิกทั้งหมดจากเครื่องจะถูกห่อลงอุโมงค์เดียวที่มีปลายทางเดียวคือ **`188.114.98.1`** ดังนั้น `hash(src-ip, 188.114.98.1)` บนเราเตอร์หอจะคงที่เสมอ ทำให้เครื่องถูกล็อกอยู่บน WAN เส้นเดียว และทุกเซิร์ฟเวอร์ปลายทางเห็น Public IP เดียวกันจาก Cloudflare ตลอดเวลา
 
 ```mermaid
 flowchart LR
-    subgraph Before["ก่อนปรับจูน (เน็ตหอปกติ)"]
-        PC1["Windows PC"] --> LAN1["LAN 0ms / 0% loss"]
-        LAN1 --> GW1["Dorm Router\n(100M Hard Queue + NAT/UDP Policy)"]
-        GW1 -.->|"UDP บางพอร์ต / Game Routing มีปัญหา"| APP1["Discord Voice (RTC Connecting)\nRoblox (Timeout) / Bufferbloat 288ms"]
+    subgraph Before["โครงสร้างเดิมที่ตรวจพบ (Multi-WAN both-addresses)"]
+        PC1["Windows PC\n(UDP Socket :59209)"] --> GW1["Dorm Router\n(Hash: src-ip + dst-ip)"]
+        GW1 -->|"dst: 1.1.1.1"| WAN1["WAN 1 (124.122.x.x)"]
+        GW1 -->|"dst: Google STUN"| WAN2["WAN 2 (171.97.x.x)"]
+        GW1 -->|"dst: Cloudflare STUN"| WAN3["WAN 3 (27.130.x.x)"]
+        WAN1 -.->|"Control vs Media ออกคนละ IP"| APP1["Discord (RTC Connecting)\nRoblox (Timeout)"]
+        WAN2 -.-> APP1
+        WAN3 -.-> APP1
     end
 
     subgraph After["หลังปรับจูน (WARP BKK Port 500)"]
-        PC2["Windows PC + WARP"] -->|"Single UDP Tunnel :500"| GW2["Dorm Router"]
+        PC2["Windows PC + WARP"] -->|"1 Destination IP (188.114.98.1:500)"| GW2["Dorm Router\n(Pinned บน 1 WAN เสมอ)"]
         GW2 -->|"~4-5ms"| CFBKK["Cloudflare BKK\n(188.114.98.1:500)"]
-        CFBKK -->|"Cloudflare Backbone"| GAMES["Valorant SG / Discord / Roblox\n(32.4ms, P99 38.2ms, 0% UDP Loss)"]
+        CFBKK -->|"1 Consistent Exit IP"| GAMES["Valorant SG / Discord / Roblox\n(32.4ms, P99 38.2ms, 0% UDP Loss)"]
     end
 ```
 
@@ -78,15 +80,13 @@ flowchart LR
 | ปลายทาง | ส่ง / หาย | ICMP Loss | Avg | P95 | Max | หมายเหตุ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | `192.168.0.1` (Gateway หอ) | 180 / 0 | **0.00%** | 0.0 ms | 0 ms | 3 ms | LAN ในตึกสมบูรณ์ |
-| `1.1.1.1` (BKK) | 180 / 1 | 0.56% | 4.7 ms | 9 ms | 20 ms | ท่อในไทยเร็ว |
-| `188.114.97.10` / `98.50` (BKK) | 180 / 1 | 0.56% | 4.0–4.6 ms | 7–9 ms | 10–21 ms | ใกล้เคียง `1.1.1.1` |
-| `188.114.97.11` / `98.1` (BKK) | 180 / 2 | 1.11% | 4.4–4.7 ms | 7–9 ms | 11–20 ms | ปิงต่ำมาก (~4 ms) |
-| `162.159.192.1` / `198.2` (SIN) | 180 / 12–13 | 6.67–7.22% | 30.7–34.7 ms | 31–35 ms | 32–36 ms | *หมายเหตุ: เป็น ICMP ไป anycast ซึ่งอาจมี ICMP rate-limit ร่วมด้วย* |
+| `1.1.1.1` / `188.114.x` (BKK) | 180 / 1–2 | 0.56–1.11% | 4.0–4.7 ms | 7–9 ms | 10–21 ms | ท่อในไทยเร็ว |
+| `162.159.192.1` / `198.2` (SIN) | 180 / 12–13 | 6.67–7.22% | 30.7–34.7 ms | 31–35 ms | 32–36 ms | *ICMP anycast อาจมี rate-limit (ไม่สะท้อน UDP loss ตรงๆ)* |
 
 ---
 
 ### Phase 2: Handshake & Port Screening (คัดกรอง 30 คู่ `Protocol + IP:Port`)
-- **ผลลัพธ์:** IP กลุ่ม `162.159.193–197.x` ที่ปิง BKK 5–6 ms **ไม่รับ Handshake ทั้งหมด** (Cloudflare ไม่ได้เปิด WARP ingress บน IP กลุ่มนี้ในไทย) ส่วนย่าน `188.114.96–99.x` **ต่อ WireGuard ติดทุกพอร์ตที่ทดสอบ** (`500`, `2408`, `1701`, `854`, `894`, `939`, `1074`, `3476`) ได้ปิง `1.1.1.1` ที่ `3.6–6.8 ms`
+- **ผลลัพธ์:** IP กลุ่ม `162.159.193–197.x` ที่ปิง BKK 5–6 ms **ไม่รับ Handshake ทั้งหมด** ส่วนย่าน `188.114.96–99.x` **ต่อ WireGuard ติดทุกพอร์ตที่ทดสอบ** (`500`, `2408`, `1701`, `854`, `894`, `939`, `1074`, `3476`) ได้ปิง `1.1.1.1` ที่ `3.6–6.8 ms`
 
 ---
 
@@ -104,32 +104,31 @@ flowchart LR
 
 ---
 
-### Phase 4: Valorant / Real-Time Gaming UDP Benchmark (10Hz — Apples-to-Apples)
-- **วิธีการ:** รัน [`scripts/benchmark-gaming-udp.ps1`](../scripts/benchmark-gaming-udp.ps1) ยิง **RFC 5389 UDP STUN Binding Request** ไป `stun.l.google.com:19302` ความถี่ **10Hz** พร้อมเปรียบเทียบกับ Baseline แบบปิด WARP ด้วยวิธีเดียวกันทุกประการ
+### Phase 4: Valorant / Real-Time Gaming UDP Benchmark (10Hz — N=1,200 เท่ากันทุกฝั่ง)
+- **วิธีการ:** รัน [`scripts/benchmark-gaming-udp.ps1`](../scripts/benchmark-gaming-udp.ps1) ยิง **RFC 5389 UDP STUN Binding Request** ไป `stun.l.google.com:19302` ความถี่ **10Hz (1,200 แพ็กเก็ต / 120 วินาที เท่ากันทุกฝั่ง)**
 
-| เส้นทาง | Colo | ตัวอย่าง | UDP Avg | UDP P95 / P99 | UDP Max | Jitter | UDP Loss | Spike >80 / >120ms | Degraded / Unstable |
+| เส้นทาง | Colo | ตัวอย่าง (N) | UDP Avg | UDP P95 / P99 | UDP Max | Jitter | UDP Loss | Spike >80 / >120ms | Degraded / Unstable |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **🥇 WG \| `188.114.98.1:500` (ใช้งานอยู่)** | **`BKK`** | 1,200 | **32.4 ms** | **34.6 / 38.2 ms** | 66.5 ms | **1.11 ms** | **0.00%** | **0 / 0** | **0 / 0** |
+| **🥇 WG \| `188.114.98.1:500` (ใช้งานอยู่)** | **`BKK`** | 1,200 | **32.4 ms** | **34.6 / 38.2 ms** | 66.5 ms | 1.11 ms | **0.00%** | **0 / 0** | **0 / 0** |
 | **🥈 MASQUE \| `AUTO` (สำรอง)** | `SIN` | 1,200 | 36.5 ms | 37.4 / 43.0 ms | 98.4 ms | 1.13 ms | **0.00%** | 2 / 0 | **0 / 0** |
 | 🥉 WG \| `188.114.99.200:2408` | `BKK` | 1,200 | 32.3 ms | 35.5 / 38.0 ms | 49.3 ms | 1.32 ms | **0.00%** | 0 / 0 | **2 / 9** |
-| *(Control) หอปกติ — ปิด WARP* | — | 300 | 32.7 ms | 36.0 / 39.5 ms | 45.1 ms | — | 0.00% | 0 / 0 | *(Discord/Roblox ต่อไม่ติด)* |
+| *(Control) หอปกติ — ปิด WARP* | — | 1,200 | 29.7 ms | 31.7 / 35.2 ms | 37.7 ms | 0.88 ms | 0.00% | 0 / 0 | *(Multi-WAN ทำ Discord/Roblox พัง)* |
 
-**ข้อสรุปจาก Phase 4:** `188.114.98.1:500` ให้ค่า UDP latency และ 0% loss เทียบเท่าหรือดีกว่าการยิง UDP ตรงแบบไม่ผ่าน WARP เล็กน้อย (`32.4 ms` / P99 `38.2 ms` vs `32.7 ms` / P99 `39.5 ms`) โดยไม่ขึ้น `Unstable` เลยแม้แต่ครั้งเดียว (ต่างจากพอร์ต `2408` ที่ขึ้น `Unstable` `9/12` รอบ และเกิดปิงกระโดด `187 ms` ใน Valorant)
+> **ข้อจำกัดของการทดสอบ:** การทดสอบทั้ง 4 แถวข้างต้นทำในช่วงเวลา 03:00–04:50 น. (นอกช่วงพีค) เพื่อให้ได้ภาพสมบูรณ์ยิ่งขึ้น ควรทดสอบซ้ำในช่วงพีค 20:00–23:00 น. ด้วย
 
 ---
 
-### Phase 5: Waveform Bufferbloat Test (เปรียบเทียบก่อน vs หลังเปิด WARP)
+### Phase 5: Waveform Bufferbloat Test (ข้อสังเกตเบื้องต้น — 1 รอบต่อโหมด)
 
-| ตัวชี้วัด | หอปกติ (ปิด WARP) | WARP (`188.114.98.1:500`) | การเปลี่ยนแปลง |
-| :--- | :---: | :---: | :--- |
-| **Bufferbloat Grade** | `A` | **`A`** | คงระดับ A |
-| **Unloaded Median Latency** | `33.1 ms` | **`8.8 ms`** | **ลดลง 3.76 เท่า** |
-| **Unloaded Mean Latency** | `24.15 ms` | **`9.02 ms`** | **ลดลง 2.68 เท่า** |
-| **Unloaded 95th %ile** | `37.39 ms` | **`12.22 ms`** | **ลดลง 3.06 เท่า** |
-| **Download Bufferbloat (+Mean)** | `+15.66 ms` (`39.81 ms`) | **`+6.70 ms` (`15.73 ms`)** | **ลดลง 2.34 เท่า** |
-| **Download 95th %ile / Max** | `110.66 ms` / `287.9 ms` | **`60.73 ms` / `178.0 ms`** | **ลดเกือบครึ่ง** |
-| **Upload Bufferbloat (+Mean)** | `+2.62 ms` (`26.77 ms`) | **`+1.87 ms` (`10.89 ms`)** | **ดีขึ้น** |
-| **Download / Upload Speed** | `104.59 / 107.95 Mbps` | **`100.26 / 101.64 Mbps`** | ต่างกันเพียง ~4–6% |
+| ตัวชี้วัด | หอปกติ (ปิด WARP, 1 รอบ) | WARP (`188.114.98.1:500`, 1 รอบ) |
+| :--- | :---: | :---: |
+| **Bufferbloat Grade** | `A` | **`A`** |
+| **Unloaded Median / 95th %ile** | `33.1 ms` / `37.39 ms` | **`8.8 ms`** / **`12.22 ms`** |
+| **Download Bufferbloat (+Mean / 95th %ile / Max)** | `+15.66 ms` / `110.66 ms` / `287.9 ms` | `+6.70 ms` / `60.73 ms` / `178.0 ms` |
+| **Upload Bufferbloat (+Mean / 95th %ile)** | `+2.62 ms` / `39.60 ms` | `+1.87 ms` / `38.57 ms` |
+| **Download / Upload Speed** | `104.59 / 107.95 Mbps` | `100.26 / 101.64 Mbps` |
+
+> **หมายเหตุเชิงวิศวกรรม:** ข้อมูล Waveform ด้านบนเป็นการทดสอบ **อย่างละ 1 รอบ** เท่านั้น ตัว WARP ไม่สามารถแก้คิว 100 Mbps บนเราเตอร์หอพักได้โดยตรง (แพ็กเก็ตยังต้องผ่านคิวเดิม) ตัวเลข P95 ที่ต่างกันระหว่าง `110.66 ms` กับ `60.73 ms` จึงควรถือเป็นข้อสังเกตเบื้องต้น หากต้องการสรุปผลต่างของ Bufferbloat อย่างแม่นยำควรรันซ้ำฝั่งละ 3–5 รอบ
 
 ---
 
@@ -158,14 +157,18 @@ flowchart LR
   .\scripts\switch-route.ps1 -Profile BKK-Primary  # กลับมาใช้ 188.114.98.1:500
   ```
 
-### 5.2 ข้อเสนอแนะเชิงวิศวกรรมสำหรับผู้ดูแลระบบหอพัก (หากต้องการแก้ที่ต้นเหตุ)
-1. **เปิดใช้ SQM (`FQ-CoDel` หรือ `CAKE`) แทน Hard Queue / PFIFO:** สำหรับคิวจำกัดความเร็ว ~100 Mbps ต่อห้อง เพื่อลดอาการ Download Bufferbloat ที่พุ่งถึง `110.66 ms` (P95) / `287.9 ms` (Max)
-2. **ตรวจสอบ Firewall / NAT / UDP Policy:** ตรวจสอบเหตุใดทราฟฟิก UDP ของ Discord Voice (`RTC Connecting`), Roblox (`Timeout`), และพอร์ต UDP ไม่มาตรฐาน (`2408`, `3476`) จึงถูก Drop หรือไม่เสถียร รวมถึงตรวจสอบค่า UDP Conntrack Timeout และประเภท NAT (ควรหลีกเลี่ยง Symmetric NAT / Double NAT หากทำได้)
-3. **หากมีการใช้ Multi-WAN Load Balancing ในอนาคตหรือบางกลุ่มทราฟฟิก:** ควรตั้ง Classifier เป็น `src-address` (Sticky Session ต่อเครื่อง) เพื่อไม่ให้แอปที่เช็ก Source IP เกิดปัญหาหลุด
+### 5.2 ข้อเสนอแนะเชิงวิศวกรรมสำหรับผู้ดูแลระบบหอพัก (แก้ที่ต้นเหตุในไม่กี่นาที)
+1. **เปลี่ยน Multi-WAN PCC / Load-Balance Classifier เป็น `src-address` (Sticky Session ต่อเครื่อง):**
+   - จากการทดสอบด้วย RFC 5389 STUN ([`scripts/check-nat-multiwan.ps1`](../scripts/check-nat-multiwan.ps1)) พบว่าเครื่องเดียวกัน (และ Local UDP Socket เดียวกัน `Port 59209`) ถูกส่งออก **3 Public IP ต่างวงพร้อมกัน** เมื่อคุยกับปลายทางต่าง IP (`124.122.x.x`, `171.97.x.x`, `27.130.x.x`) ซึ่งเป็นสาเหตุโดยตรงที่ทำให้ Discord Voice, Roblox และเกมออนไลน์ใช้งานไม่ได้ การเปลี่ยน Classifier เป็น `src-address` จะแก้ปัญหานี้ให้ลูกบ้านทั้งตึกได้ทันที
+2. **เปลี่ยนคิวจำกัดความเร็ว 100 Mbps ต่อห้องเป็น SQM (`FQ-CoDel` หรือ `CAKE`) แทน PFIFO/Hard Queue:**
+   - เพื่อลดอาการ Download Bufferbloat ที่พุ่งถึง `110.66 ms` (P95) / `287.9 ms` (Max) เมื่อมีผู้ใช้งานดาวน์โหลดเต็มสปีด
+3. **ตรวจสอบ Policy / QoS บนพอร์ต UDP:**
+   - ตรวจสอบเหตุใดพอร์ต UDP ไม่มาตรฐาน (`2408`, `3476`) จึงไม่เสถียรกว่าพอร์ตมาตรฐาน (`500`)
 
 ---
 
 ## 6. ไฟล์ข้อมูลดิบและสคริปต์อ้างอิง
+- **สคริปต์ตรวจ Multi-WAN / NAT (STUN):** [`scripts/check-nat-multiwan.ps1`](../scripts/check-nat-multiwan.ps1)
 - **สคริปต์ Auto-Tune ครบวงจร:** [`scripts/auto-tune-best-route.ps1`](../scripts/auto-tune-best-route.ps1)
 - **สคริปต์สแกน IP/พอร์ต:** [`scripts/discover-endpoints.ps1`](../scripts/discover-endpoints.ps1)
 - **สคริปต์ Benchmark 6 เส้นทาง:** [`scripts/benchmark-routes.ps1`](../scripts/benchmark-routes.ps1)
