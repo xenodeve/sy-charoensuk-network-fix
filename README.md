@@ -23,6 +23,13 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-route.ps1"
 ```
 
+### แบบที่ 3: macOS / Android / iOS / iPadOS
+- **macOS:** รัน `./scripts/macos-install-and-apply-warp.sh` ใน Terminal (ล็อก `188.114.98.1:500` อัตโนมัติเหมือน Windows)
+- **Android / iOS / iPadOS:**
+  - *แบบง่าย:* ใช้แอป **1.1.1.1 + WARP** ทางการได้เลย
+  - *แบบปิงต่ำ BKK (`~5 ms`):* รัน `.\scripts\generate-mobile-wireguard.ps1` บน Windows เพื่อสร้างไฟล์ `warp-bkk-mobile.conf` แล้วนำเข้าแอป **WireGuard**
+  - อ่านคู่มือเต็มทีละขั้นได้ที่ **[`docs/MOBILE_AND_MACOS_GUIDE.md`](docs/MOBILE_AND_MACOS_GUIDE.md)**
+
 สคริปต์ `install-and-apply-warp.ps1` จะทำให้อัตโนมัติทั้งหมด:
 - ตรวจสอบและติดตั้ง **Cloudflare WARP** ผ่าน `winget` (หากยังไม่มี)
 - ลงทะเบียนและตั้งค่า **1.1.1.1 for Families (Block Malware — `1.1.1.2`)**
@@ -36,7 +43,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-ro
 
 | ไฟล์ | หน้าที่ |
 | :--- | :--- |
-| [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | ติดตั้ง Cloudflare WARP (ถ้ายังไม่มี) + จูนค่าแนะนำ (`188.114.98.1:500`) ให้จบในครั้งเดียว |
+| [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | **(Windows)** ติดตั้ง Cloudflare WARP (ถ้ายังไม่มี) + จูนค่าแนะนำ (`188.114.98.1:500`) ให้จบในครั้งเดียว |
+| [`scripts/macos-install-and-apply-warp.sh`](scripts/macos-install-and-apply-warp.sh) | **(macOS)** ติดตั้ง WARP (ผ่าน Homebrew) + จูน `188.114.98.1:500` + สลับโปรไฟล์ได้ในตัวเดียว |
+| [`scripts/generate-mobile-wireguard.ps1`](scripts/generate-mobile-wireguard.ps1) | **(Android / iOS / iPadOS)** สร้างไฟล์ `warp-bkk-mobile.conf` (`188.114.98.1:500` + `1.1.1.2`) สำหรับนำเข้าแอป WireGuard |
 | [`scripts/auto-tune-best-route.ps1`](scripts/auto-tune-best-route.ps1) | **สคริปต์ Auto-Tune ครบวงจร:** สแกน IP → คัดกรองพอร์ต → เทส Real UDP 10Hz + เช็ก log `NetworkDegraded` → **เลือกและตั้งค่าเส้นทางที่ดีที่สุดให้อัตโนมัติ** (ใช้ได้กับทุกหอ/ทุก ISP) |
 | [`scripts/check-nat-multiwan.ps1`](scripts/check-nat-multiwan.ps1) | ตรวจจับ **Multi-WAN `both-addresses` / Symmetric NAT** ด้วย RFC 5389 STUN จาก Local UDP Socket เดียวกัน (ใช้เวลา 3 วินาที) |
 | [`scripts/discover-endpoints.ps1`](scripts/discover-endpoints.ps1) | สแกน 220 IP Cloudflare (Phase 1) + เทส Baseline Ping 3 นาที (`-RunBaseline`) + คัดกรอง Handshake/Port (Phase 2) |

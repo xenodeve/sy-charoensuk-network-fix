@@ -1,4 +1,6 @@
 results/
+*.conf
+wgcf-account.toml
 *.log
 *.tmp
 .DS_Store
