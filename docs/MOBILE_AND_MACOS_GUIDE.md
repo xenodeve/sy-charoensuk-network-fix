@@ -44,20 +44,28 @@ macOS รองรับ **`warp-cli`** แบบเดียวกับ Window
 > **ข้อดี:** ล็อกเข้า **`188.114.98.1:500` (`colo=BKK`)** + **`1.1.1.2` Block Malware** ได้เหมือนบน Windows/macOS, ประหยัดแบตกว่าแอป 1.1.1.1  
 > **สิ่งที่ต้องใช้:** เครื่อง Windows 1 ครั้งเพื่อรันสคริปต์สร้างไฟล์ `.conf`
 
-#### ขั้นตอนที่ 1: สร้างไฟล์ `warp-bkk-mobile.conf` บน Windows
-รันคำสั่งนี้ใน PowerShell:
+#### ขั้นตอนที่ 1: สร้างไฟล์ `.conf` และรูป QR Code แบบ Offline บน Windows
+รันคำสั่งนี้ใน PowerShell (สร้างแยกคีย์ให้อัตโนมัติทั้ง Android และ iPad เพื่อไม่ให้ 2 เครื่องเตะกันหลุด):
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\generate-mobile-wireguard.ps1"
 ```
-สคริปต์จะดาวน์โหลด `wgcf` อัตโนมัติ, ลงทะเบียนคีย์ WARP ใหม่, และตั้งค่า `Endpoint = 188.114.98.1:500`, `DNS = 1.1.1.2, 1.0.0.2`, `MTU = 1280` แล้วบันทึกไฟล์ไว้ที่:
-`results\warp-bkk-mobile.conf`
+*(หรือระบุชื่ออุปกรณ์เองได้ เช่น `-Devices android,ipad,iphone`)*
+
+สคริปต์จะดาวน์โหลด `wgcf` อัตโนมัติ, สร้างคีย์แยกให้แต่ละเครื่อง, ตั้งค่า `Endpoint = 188.114.98.1:500`, `DNS = 1.1.1.2, 1.0.0.2`, `MTU = 1280` และสร้างรูป QR Code แบบ Offline (หากมี Python) บันทึกไว้ในโฟลเดอร์:
+- `results\mobile-profiles\warp-bkk-android.conf` + `qr-android.png`
+- `results\mobile-profiles\warp-bkk-ipad.conf` + `qr-ipad.png`
 
 #### ขั้นตอนที่ 2: นำเข้าแอป WireGuard บนมือถือ / iPad
 1. ติดตั้งแอป **WireGuard** (ทางการ) จาก:
    - **Android:** Google Play Store → ค้นหา `WireGuard`
    - **iOS / iPadOS:** App Store → ค้นหา `WireGuard`
-2. ส่งไฟล์ `warp-bkk-mobile.conf` เข้าเครื่อง (ผ่านสาย USB, AirDrop, Google Drive ส่วนตัว หรือ Local Send)
-3. เปิดแอป **WireGuard** → กดปุ่ม **`+`** → เลือก **Import from file or archive** (หรือ **Create from file or archive** บน iOS) → เลือกไฟล์ `warp-bkk-mobile.conf`
+2. เปิดรูป **`qr-android.png`** หรือ **`qr-ipad.png`** บนจอ PC
+3. เปิดแอป **WireGuard** → กดปุ่ม **`+`** → เลือก **Scan from QR code** (Android) / **Create from QR code** (iOS/iPadOS) แล้วสแกนจากหน้าจอได้เลย *(หรือนำเข้าไฟล์ `.conf` โดยตรงก็ได้)*
 4. กดเปิดสวิตช์เชื่อมต่อ แล้วทดสอบเปิดเว็บ `https://1.1.1.1/cdn-cgi/trace` เพื่อเช็กว่าขึ้น **`warp=on`** และ **`colo=BKK`**
 
-> **คำเตือนด้านความปลอดภัย:** ไฟล์ `warp-bkk-mobile.conf` มี `PrivateKey` ประจำอุปกรณ์ของคุณ ห้ามอัปโหลดขึ้น GitHub หรือแชร์ให้คนอื่น (ควรสร้าง 1 ไฟล์ต่อ 1 อุปกรณ์)
+#### แก้ปัญหาที่พบบ่อยบน Android
+- **ขึ้นข้อความ `Error bringing up tunnel: VPN service not authorized by user`:**
+  - เกิดจากมีแอป VPN อื่น (เช่น แอป `1.1.1.1` / Cloudflare WARP เดิม) เปิดทำงานหรือเปิด **Always-on VPN** ค้างไว้อยู่
+  - **วิธีแก้:** ไปที่ **การตั้งค่า (Settings)** → ค้นหา **`VPN`** → ปิดการเชื่อมต่อและปิด **Always-on VPN** ของแอป `1.1.1.1` / VPN อื่นก่อน แล้วค่อยกลับมาเปิดสวิตช์ในแอป **WireGuard** ใหม่
+
+> **คำเตือนด้านความปลอดภัย:** ไฟล์ `.conf` และรูป QR Code มี `PrivateKey` ประจำอุปกรณ์ของคุณ ห้ามอัปโหลดขึ้น GitHub หรือแชร์ให้คนอื่น (ควรสร้าง 1 ไฟล์ต่อ 1 อุปกรณ์)
