@@ -8,7 +8,19 @@
 
 ---
 
-## Quick Start (เลือกได้ 2 แบบ — Windows)
+## Quick Start (เปิด Hub กลาง — ง่ายที่สุด!)
+
+**ดับเบิลคลิกไฟล์ [`START.bat`](START.bat)** (หรือรัน `.\start.ps1` ใน PowerShell) เพื่อเปิดหน้าเมนูรวม **Control Hub** ที่เลือกใช้งานทุกฟีเจอร์ได้จากที่เดียว:
+- `[1]` ติดตั้ง & จูน Cloudflare WARP บน Windows (S.Y. Charoensuk)
+- `[2]` Auto-Tune สแกน + เทส UDP จริง + เลือกเส้นทางที่ดีที่สุดอัตโนมัติ (ใช้ได้กับทุกหอ/ทุก ISP)
+- `[3]` สร้างโปรไฟล์ WireGuard + **QR Code แบบ Offline** สำหรับ **Android / iPad / iPhone**
+- `[4]` สลับเส้นทางเร็ว (`BKK-Primary` / `BKK-Backup` / `SIN-MASQUE`)
+- `[5]` ตรวจ Multi-WAN / NAT & เทส UDP แยกทีละ WAN (STUN)
+- `[6–8]` รันสคริปต์สแกน 220 IP และ Benchmark ระดับละเอียด
+
+---
+
+## หรือรันคำสั่งแยกโดยตรง (CLI)
 
 ### แบบที่ 1: คนอยู่หอ S.Y. Charoensuk (ติดตั้ง + ใช้ค่าที่จูนไว้แล้ว จบใน 1 นาที)
 1. เปิด **PowerShell** (แนะนำคลิกขวา → **Run as Administrator** หากต้องการให้ปรับ Metric ของ Radmin VPN อัตโนมัติด้วย)
