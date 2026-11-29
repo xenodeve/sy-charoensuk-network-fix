@@ -1,0 +1,4 @@
+"Route","Proto","TargetEndpoint","Colo","DegradedEvents","UnstableSamples","MaxEstLossPct","UdpLossPct","MaxConsecUdpLoss","UdpSpikes_gt80ms","UdpSpikes_gt120ms","UdpAvgMs","UdpP95Ms","UdpP99Ms","UdpMaxMs","UdpJitterMs","SgTcpAvgMs","SgTcpP95Ms","SgTcpP99Ms","SgTcpMaxMs","SgSpikes_gt100ms","SgTcpLossPct"
+"WG_188.114.98.1_500","WireGuard","188.114.98.1:500","BKK","0","0","0","0","0","0","0","32.4","34.6","38.2","66.5","1.11","5","7.1","8.5","9.9","0","0.42"
+"MASQUE_AUTO","MASQUE","AUTO","SIN","0","0","0.02","0","0","2","0","36.5","37.4","43","98.4","1.13","41.1","43.4","46.8","56","0","0"
+"WG_188.114.99.200_2408","WireGuard","188.114.99.200:2408","BKK","2","9","0","0","0","0","0","32.3","35.5","38","49.3","1.32","5.1","7","9.5","12.7","0","0"

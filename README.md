@@ -1,0 +1,71 @@
+# S.Y. Charoensuk Network Fix (Cloudflare WARP BKK Tuning)
+
+ชุดสคริปต์และคู่มือแก้ปัญหาเน็ตหอพัก **S.Y. Charoensuk** (รวมถึงหอพัก/เครือข่ายอื่นที่มีปัญหา **Multi-WAN Load Balancing สลับ IP กลางอากาศ**, **Discord Voice ติด `RTC Connecting`**, **Roblox ติด `Timeout`**, และ **Packet Loss ออกต่างประเทศ ~7%**) ด้วยการจูน **Cloudflare WARP (WireGuard → Bangkok `BKK` UDP Port `500`)**
+
+> **ผลลัพธ์จริงที่วัดได้ก่อน vs หลังใช้ชุดจูนนี้:**
+> - **Discord Voice & Roblox:** จากเข้าไม่ได้ (`RTC Connecting` / `Timeout`) → **ใช้งานได้ปกติ 100%**
+> - **Packet Loss เกม/สิงคโปร์ (Real UDP 10Hz):** จาก `6.67%–7.22%` → **`0.00%`** (0 Spike > 80ms จาก 1,200 แพ็กเก็ต)
+> - **Unloaded Median Latency:** จาก `33.1 ms` (แกว่ง 6 ↔ 37 ms) → **`8.8 ms`** (เร็วขึ้น 3.76 เท่า)
+> - **Download Bufferbloat (P95):** จาก `110.66 ms` (พุ่งสุด `287.9 ms`) → **`60.73 ms`**
+> - **ความเร็ว:** ยังวิ่งเต็มท่อ ~**`100 / 100 Mbps`** (ฟรี 100% ไม่ต้องจ่ายค่า VPN/ExitLag)
+
+---
+
+## Quick Start (ติดตั้งและจูนจบใน 1 คำสั่ง — Windows)
+
+1. เปิด **PowerShell** (แนะนำคลิกขวา → **Run as Administrator** หากต้องการให้ปรับ Metric ของ Radmin VPN อัตโนมัติด้วย)
+2. รันคำสั่ง:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\install-and-apply-warp.ps1"
+   ```
+
+สคริปต์จะทำให้อัตโนมัติทั้งหมด:
+- ตรวจสอบและติดตั้ง **Cloudflare WARP** ผ่าน `winget` (หากยังไม่มี)
+- ลงทะเบียนและตั้งค่า **1.1.1.1 for Families (Block Malware — `1.1.1.2`)**
+- หากตรวจพบ **Radmin VPN** ในเครื่อง จะปรับ InterfaceMetric เป็น `500` และเพิ่ม `26.0.0.0/8` เข้า Split Tunnel Exclude ให้โดยอัตโนมัติ (ไม่ชนกัน)
+- ตั้งค่าโปรโตคอลเป็น **`WireGuard`** และล็อก Endpoint ไปที่ **`188.114.98.1:500`** (`colo=BKK`)
+- เชื่อมต่อและตรวจสอบ `warp=on`, `colo=BKK`, `Network: healthy`
+
+---
+
+## สคริปต์ทั้งหมดใน Repo
+
+| ไฟล์ | หน้าที่ |
+| :--- | :--- |
+| [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | ติดตั้ง Cloudflare WARP (ถ้ายังไม่มี) + จูนค่าแนะนำทั้งหมดให้จบในครั้งเดียว |
+| [`scripts/switch-route.ps1`](scripts/switch-route.ps1) | สลับเส้นทางเร็วระหว่าง `BKK-Primary` (`188.114.98.1:500`), `BKK-Backup` (`188.114.99.200:2408`) และ `SIN-MASQUE` (ค่าเริ่มต้นที่เสถียร) |
+| [`scripts/benchmark-routes.ps1`](scripts/benchmark-routes.ps1) | ทดสอบ 6 เส้นทาง (เส้นทางละ 3 นาที) + เช็ก `NetworkDegraded` ใน Log + จัดอันดับและเลือกตัวที่ชนะอัตโนมัติ |
+| [`scripts/benchmark-gaming-udp.ps1`](scripts/benchmark-gaming-udp.ps1) | จำลองแพ็กเก็ตเกมจริง (Valorant / Discord Voice) ด้วย **Real UDP STUN 10Hz** (1,200 แพ็กเก็ต/เส้นทาง) เพื่อวัด P99, Jitter และ Spike |
+
+---
+
+## การสลับเส้นทางสำรอง / ยกเลิกการจูน (Rollback)
+
+```powershell
+# ค่าหลักที่แนะนำ (WireGuard BKK Port 500 — ปิงต่ำสุดและนิ่งสุด)
+.\scripts\switch-route.ps1 -Profile BKK-Primary
+
+# เส้นทางสำรอง BKK (WireGuard Port 2408)
+.\scripts\switch-route.ps1 -Profile BKK-Backup
+
+# กลับไปใช้ค่าเริ่มต้นของ Cloudflare (MASQUE Auto — เสถียร 0 Degraded แต่ปิงไทย ~33ms)
+.\scripts\switch-route.ps1 -Profile SIN-MASQUE
+```
+
+---
+
+## ทริคเพิ่มเติมสำหรับคนเล่นเกมในหอ
+
+- **ตั้งจำกัดสปีดดาวน์โหลดใน Steam / Riot Client / Browser ไว้ที่ `70–80 Mbps` (`8–10 MB/s`):** เนื่องจากเราเตอร์หอพักล็อกสปีดต่อห้องไว้ที่ ~100 Mbps แบบไม่มี SQM การเว้นช่องว่าง ~20% จะช่วยกันไม่ให้เกิด Latency Spike (`100–178 ms`) เวลาโหลดแพตช์พร้อมเล่นเกม
+- **เปิด Cloudflare WARP ค้างไว้ตลอดเวลา:** นอกจากแก้ Discord/Roblox แล้วยังทำให้เว็บทั่วไปโหลดไวและนิ่งกว่าเน็ตหอปกติเกือบ 4 เท่า
+
+---
+
+## รายงานฉบับเต็ม & ข้อมูลดิบ
+
+- รายงานวิเคราะห์โครงสร้างพื้นฐาน (Infrastructure Forensics) และผล Benchmark ครบทั้ง 5 เฟส: **[`docs/NETWORK_AUDIT_REPORT.md`](docs/NETWORK_AUDIT_REPORT.md)**
+- ข้อมูล CSV ผลทดสอบทั้งหมด: ดูได้ในโฟลเดอร์ [`data/`](data/)
+
+## License
+
+MIT License — สามารถนำไปใช้ซ้ำ ปรับแก้ หรือแชร์ให้เพื่อนร่วมหอได้อิสระครับ
