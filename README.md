@@ -1,19 +1,10 @@
 # S.Y. Charoensuk Network Fix (Cloudflare WARP BKK Tuning)
 
-ชุดสคริปต์และคู่มือแก้ปัญหาเน็ตหอพัก **S.Y. Charoensuk** (รวมถึงหอพัก/เครือข่ายอื่นที่มีปัญหา **Multi-WAN Load Balancing สลับ IP กลางอากาศ**, **Discord Voice ติด `RTC Connecting`**, **Roblox ติด `Timeout`**, และ **Packet Loss ออกต่างประเทศ ~7%**) ด้วยการจูน **Cloudflare WARP (WireGuard → Bangkok `BKK` UDP Port `500`)**
+ชุดสคริปต์และคู่มือแก้ปัญหาเน็ตหอพัก **S.Y. Charoensuk** (รวมถึงหอพัก/เครือข่ายอื่นที่มีปัญหา **Discord Voice ติด `RTC Connecting`**, **Roblox ติด `Timeout`**, **Valorant / เกม FPS เซิร์ฟเวอร์ต่างประเทศกระตุกหรือมี Packet Loss**, และ **Bufferbloat ตอนโหลดเต็มสปีด**) ด้วยการจูน **Cloudflare WARP (WireGuard → Bangkok `BKK` UDP Port `500`)**
 
-> **ใครที่โดนผลกระทบหนักที่สุดบนเน็ตหอเดิม?**
-> **Valorant, เกมแนว FPS (CS2, Apex, Overwatch ฯลฯ) และโปรแกรมที่ใช้เซิร์ฟเวอร์ต่างประเทศแบบ Real-time วินาทีต่อวินาที** โดนหนักที่สุดครับ — บนเน็ตหอเดิมมี **Packet Loss ออกสิงคโปร์แทบตลอด (`6.67%–7.22%` แม้เวลาตี 2)** บวกกับการสลับ IP กลางอากาศจากระบบ Multi-WAN ทำให้ **ไม่สามารถเล่นหรือใช้งานจริงได้เลย** (ยิงไม่โดน, วาร์ป, หลุด, เสียง Discord ขาด/ต่อไม่ติด)
-
-> **ที่มาของวิธีแก้ (Black-Box Network Reverse Engineering):**
-> เนื่องจากเราไม่มีสิทธิ์เข้าดูตั้งค่าเราเตอร์กลางของหอพัก จึงใช้วิธี **Reverse Engineering โครงสร้างเครือข่ายจากข้อมูลวัดผลจริง** (สแกน 220 IP, Ping ขนาน 180 วิ, วิเคราะห์ลำดับ Latency ทีละมิลลิวินาทีจาก Waveform, แกะ Log `NetworkDegraded` ของ WARP, และยิง Real UDP STUN 10Hz จำลองเกม FPS) จนพบต้นตอทั้งหมดและออกแบบชุดแก้ที่ตรงจุด 100% — อ่านรายละเอียดครบใน [`docs/NETWORK_AUDIT_REPORT.md`](docs/NETWORK_AUDIT_REPORT.md)
-
-> **ผลลัพธ์จริงที่วัดได้ก่อน vs หลังใช้ชุดจูนนี้:**
-> - **Discord Voice & Roblox:** จากเข้าไม่ได้ (`RTC Connecting` / `Timeout`) → **ใช้งานได้ปกติ 100%**
-> - **Packet Loss เกม/สิงคโปร์ (Real UDP 10Hz):** จาก `6.67%–7.22%` → **`0.00%`** (0 Spike > 80ms จาก 1,200 แพ็กเก็ต)
-> - **Unloaded Median Latency:** จาก `33.1 ms` (แกว่ง 6 ↔ 37 ms) → **`8.8 ms`** (เร็วขึ้น 3.76 เท่า)
-> - **Download Bufferbloat (P95):** จาก `110.66 ms` (พุ่งสุด `287.9 ms`) → **`60.73 ms`**
-> - **ความเร็ว:** ยังวิ่งเต็มท่อ ~**`100 / 100 Mbps`** (ฟรี 100% ไม่ต้องจ่ายค่า VPN/ExitLag)
+> **ทำไมต้องใช้ชุดจูนนี้? (ผลตรวจสอบจากข้อมูลจริง):**
+> - **ปัญหาที่เจอบนเน็ตหอเดิม:** แม้สาย LAN และสปีดจะวิ่งได้ ~100/100 Mbps แต่ **Discord Voice (`RTC Connecting`)**, **Roblox (`Timeout`)**, และเกมที่ใช้ UDP หลายพอร์ต/เซิร์ฟเวอร์ต่างประเทศอย่าง **Valorant / เกม FPS** ใช้งานจริงไม่เสถียรหรือต่อไม่ติด รวมถึงเกิด Bufferbloat สูงถึง `110.66 ms` (P95, สูงสุด `287.9 ms`) เมื่อโหลดเต็มท่อ 100 Mbps
+> - **สิ่งที่ WARP (`WireGuard | 188.114.98.1:500` โซน `BKK`) ช่วยแก้:** รวบการเชื่อมต่อทั้งหมดลง **อุโมงค์ UDP เส้นเดียวบนพอร์ตมาตรฐาน `500`** เข้าศูนย์ Cloudflare กรุงเทพฯ (`4–5 ms`) เพื่อเลี่ยงข้อจำกัด NAT/Firewall/UDP filtering และปัญหา Routing ไปเซิร์ฟเวอร์เกมของเครือข่ายต้นทาง **โดยไม่เพิ่มปิงไปสิงคโปร์** (`32.4 ms` vs `32.7 ms` ตรง, `0.00%` UDP loss ทั้งคู่) และช่วยลด Download Bufferbloat P95 ลงเกือบครึ่ง (`110.66 ms` → `60.73 ms`)
 
 ---
 
@@ -46,7 +37,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-ro
 | ไฟล์ | หน้าที่ |
 | :--- | :--- |
 | [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | ติดตั้ง Cloudflare WARP (ถ้ายังไม่มี) + จูนค่าแนะนำ (`188.114.98.1:500`) ให้จบในครั้งเดียว |
-| [`scripts/auto-tune-best-route.ps1`](scripts/auto-tune-best-route.ps1) | **สคริปต์ Auto-Tune ครบวงจร:** สแกน 220 IP → คัดกรองพอร์ต → เทส Real UDP 10Hz + เช็ก log `NetworkDegraded` → **เลือกและตั้งค่าเส้นทางที่ดีที่สุดให้อัตโนมัติ** (ใช้ได้กับทุกหอ/ทุก ISP) |
+| [`scripts/auto-tune-best-route.ps1`](scripts/auto-tune-best-route.ps1) | **สคริปต์ Auto-Tune ครบวงจร:** สแกน IP → คัดกรองพอร์ต → เทส Real UDP 10Hz + เช็ก log `NetworkDegraded` → **เลือกและตั้งค่าเส้นทางที่ดีที่สุดให้อัตโนมัติ** (ใช้ได้กับทุกหอ/ทุก ISP) |
 | [`scripts/discover-endpoints.ps1`](scripts/discover-endpoints.ps1) | สแกน 220 IP Cloudflare (Phase 1) + เทส Baseline Ping 3 นาที (`-RunBaseline`) + คัดกรอง Handshake/Port (Phase 2) |
 | [`scripts/switch-route.ps1`](scripts/switch-route.ps1) | สลับเส้นทางเร็วระหว่าง `BKK-Primary` (`188.114.98.1:500`), `BKK-Backup` (`188.114.99.200:2408`) และ `SIN-MASQUE` (ค่าเริ่มต้นที่เสถียร) |
 | [`scripts/benchmark-routes.ps1`](scripts/benchmark-routes.ps1) | ทดสอบ 6 เส้นทาง (เส้นทางละ 3 นาที) + เช็ก `NetworkDegraded` ใน Log + จัดอันดับและเลือกตัวที่ชนะอัตโนมัติ |
@@ -71,14 +62,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-ro
 
 ## ทริคเพิ่มเติมสำหรับคนเล่นเกมในหอ
 
-- **ตั้งจำกัดสปีดดาวน์โหลดใน Steam / Riot Client / Browser ไว้ที่ `70–80 Mbps` (`8–10 MB/s`):** เนื่องจากเราเตอร์หอพักล็อกสปีดต่อห้องไว้ที่ ~100 Mbps แบบไม่มี SQM การเว้นช่องว่าง ~20% จะช่วยกันไม่ให้เกิด Latency Spike (`100–178 ms`) เวลาโหลดแพตช์พร้อมเล่นเกม
-- **เปิด Cloudflare WARP ค้างไว้ตลอดเวลา:** นอกจากแก้ Discord/Roblox แล้วยังทำให้เว็บทั่วไปโหลดไวและนิ่งกว่าเน็ตหอปกติเกือบ 4 เท่า
+- **ตั้งจำกัดความเร็วดาวน์โหลดใน Steam / Riot Client / Browser ไว้ที่ `70–80 Mbps` (`8–10 MB/s`):** เนื่องจากเราเตอร์หอพักล็อกสปีดต่อห้องไว้ที่ ~100 Mbps แบบไม่มี SQM การเว้นช่องว่าง ~20% จะช่วยกันไม่ให้เกิด Latency Spike (`100–178 ms`) เวลาโหลดแพตช์พร้อมเล่นเกม
+- **เปิด Cloudflare WARP ค้างไว้ตลอดเวลา:** ช่วยแก้ปัญหา Discord/Roblox และลด Bufferbloat โดยเสียสปีดไปเพียง ~4–6 Mbps
 
 ---
 
 ## รายงานฉบับเต็ม & ข้อมูลดิบ
 
-- รายงานวิเคราะห์โครงสร้างพื้นฐาน (Infrastructure Forensics) และผล Benchmark ครบทั้ง 5 เฟส: **[`docs/NETWORK_AUDIT_REPORT.md`](docs/NETWORK_AUDIT_REPORT.md)**
+- รายงานการตรวจสอบเครือข่าย (Black-Box Network Probing), การตั้งสมมติฐานและพิสูจน์หักล้างด้วยข้อมูลจริง, และผล Benchmark ครบทุกเฟส: **[`docs/NETWORK_AUDIT_REPORT.md`](docs/NETWORK_AUDIT_REPORT.md)**
 - ข้อมูล CSV ผลทดสอบทั้งหมด: ดูได้ในโฟลเดอร์ [`data/`](data/)
 
 ## License
