@@ -6,7 +6,13 @@
       1. Infinite loops caused by CloudflareWARP virtual adapter firing NetworkProfile Event 10000
          (uses a lock file + 10-minute cooldown + ignores virtual adapter events).
       2. Interrupting active gameplay (checks common FPS/game processes).
-      3. Dropping active Discord Voice calls (checks active UDP sockets owned by Discord.exe).
+      3. Dropping active Discord / Zoom / Teams voice calls (checks Windows Microphone active state
+         in CapabilityAccessManager\ConsentStore\microphone\NonPackaged where LastUsedTimeStop == 0,
+         avoiding Chromium/Electron idle QUIC UDP false positives).
+    Exit Codes:
+      0 = Ran BKK-Best-Now successfully
+      2 = Skipped because user is busy (active game or active voice call)
+      3 = Skipped due to lock, cooldown, or virtual adapter Event 10000
 .EXAMPLE
     .\scripts\auto-run-guard.ps1 -Trigger Logon
     .\scripts\auto-run-guard.ps1 -Trigger NetworkChange
@@ -49,14 +55,19 @@ function Test-BusyUserActivity {
         return "Active game detected: $(($runningGames | Select-Object -ExpandProperty ProcessName -Unique) -join ', ')"
     }
 
-    # 2. Check active Discord Voice (Discord only opens high ephemeral UDP sockets when in Voice/Call)
-    $discordPids = @(Get-Process -Name "Discord", "DiscordPTB", "DiscordCanary" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
-    if ($discordPids.Count -gt 0) {
-        $voiceUdp = Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object {
-            $discordPids -contains $_.OwningProcess -and $_.LocalPort -ge 50000
-        }
-        if ($voiceUdp) {
-            return "Active Discord Voice UDP socket detected (port $($voiceUdp[0].LocalPort))"
+    # 2. Check active voice call via Windows Microphone ConsentStore (LastUsedTimeStop == 0 means mic is actively open)
+    $micReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
+    if (Test-Path $micReg) {
+        $activeVoice = Get-ChildItem $micReg -ErrorAction SilentlyContinue |
+            Where-Object { $_.PSChildName -match "Discord|Zoom|Teams" } |
+            ForEach-Object {
+                $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+                if ($p -and $p.LastUsedTimeStart -gt 0 -and $p.LastUsedTimeStop -eq 0) {
+                    $_.PSChildName
+                }
+            } | Select-Object -First 1
+        if ($activeVoice) {
+            return "Active voice call detected (Microphone open by $activeVoice)"
         }
     }
 
@@ -68,7 +79,7 @@ if (Test-Path $lockFile) {
     $lockAgeMin = ((Get-Date) - (Get-Item $lockFile).LastWriteTime).TotalMinutes
     if ($lockAgeMin -lt 5) {
         Write-GuardLog "SKIP: Another auto-tune instance is already running (lock age $([math]::Round($lockAgeMin,1))m)."
-        exit 0
+        exit 3
     }
     Remove-Item $lockFile -Force -ErrorAction SilentlyContinue
 }
@@ -80,7 +91,7 @@ if (-not $Force -and (Test-Path $stampFile)) {
         $elapsed = ((Get-Date) - $lastRun).TotalMinutes
         if ($elapsed -lt $CooldownMinutes) {
             Write-GuardLog "SKIP: Cooldown active ($([math]::Round($elapsed,1))m < ${CooldownMinutes}m)."
-            exit 0
+            exit 3
         }
     } catch {}
 }
@@ -91,22 +102,20 @@ if ($Trigger -eq "NetworkChange" -and -not $Force) {
         $ev = Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-NetworkProfile/Operational"; Id = 10000 } -MaxEvents 1 -ErrorAction SilentlyContinue
         if ($ev -and ($ev.Message -match "CloudflareWARP|WARP|Radmin|Loopback|vEthernet")) {
             Write-GuardLog "SKIP: Event 10000 originated from virtual adapter ($($ev.Message.Split("`n")[0].Trim()))."
-            exit 0
+            exit 3
         }
     } catch {}
-    # Wait 10s for physical NIC DHCP to settle before probing
     Start-Sleep -Seconds 10
 } elseif ($Trigger -eq "Logon" -and -not $Force) {
-    # Wait 20s after Windows logon for WARP service and NIC to initialize
     Start-Sleep -Seconds 20
 }
 
-# 4. Never disconnect while gaming or in Discord Voice
+# 4. Never disconnect while gaming or in an active voice call
 if (-not $Force) {
     $busyReason = Test-BusyUserActivity
     if ($busyReason) {
-        Write-GuardLog "SKIP: $busyReason — refusing to disconnect tunnel."
-        exit 0
+        Write-GuardLog "SKIP (BUSY): $busyReason — refusing to disconnect tunnel."
+        exit 2
     }
 }
 
@@ -120,6 +129,7 @@ try {
     & $switchScript -Profile "BKK-Best-Now"
     (Get-Date).ToString("o") | Set-Content -Path $stampFile -Encoding UTF8
     Write-GuardLog "DONE: BKK-Best-Now finished."
+    exit 0
 } finally {
     Remove-Item $lockFile -Force -ErrorAction SilentlyContinue
 }

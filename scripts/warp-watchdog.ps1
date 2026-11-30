@@ -1,19 +1,19 @@
 ﻿<#
 .SYNOPSIS
-    Game- & Discord-Voice-Aware Passive WARP Watchdog (Alert-Only by Default)
+    Game- & Voice-Call-Aware Passive WARP Watchdog (Alert-Only by Default)
 .DESCRIPTION
-    Passively monitors Gateway + WARP 1.1.1.1 (every 3s, < 1 Kbps) and warp-cli health (every 9s).
-    - DEFAULT MODE (Alert-Only): Never disconnects your tunnel! Emits console + Windows notification
-      alert if sustained degradation (> 60s continuous unstable/drops) is detected so YOU decide when
-      to switch between matches.
+    Passively monitors WARP 1.1.1.1 (every 3s, < 1 Kbps) and warp-cli health (every 9s).
+    - DEFAULT MODE (Alert-Only): Never disconnects your tunnel! Shows a Windows tray balloon
+      notification + console alert if sustained degradation (>= 60s continuous unstable/drops)
+      is detected so YOU decide when to switch between matches.
     - OPT-IN -AutoSwitch MODE: Automatically triggers BKK-Best-Now ONLY when:
         1. Degradation persists continuously >= -DegradedThresholdSec (default 60s)
-        2. NO game process is running (Valorant, Roblox, CS2, Apex, Overwatch, etc.)
-        3. NO active Discord Voice UDP socket is detected
-        4. Cooldown >= -CooldownMinutes (default 15 min) has elapsed since last switch (prevents flapping)
+        2. NO game process is running and NO Discord/Zoom/Teams mic is active (checked by auto-run-guard.ps1)
+           — if busy (exit code 2), defers and re-checks every 30s until you finish your match/call!
+        3. Cooldown >= -CooldownMinutes (default 15 min) has elapsed since last actual switch.
 .EXAMPLE
     .\scripts\warp-watchdog.ps1                  # Safe Alert-Only mode (recommended)
-    .\scripts\warp-watchdog.ps1 -AutoSwitch      # Auto-switch ONLY when idle (not gaming / not in Discord voice)
+    .\scripts\warp-watchdog.ps1 -AutoSwitch      # Auto-switch ONLY when idle (retries after match ends)
 #>
 
 param(
@@ -25,18 +25,26 @@ param(
 $ErrorActionPreference = "Continue"
 $w = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
 $guardScript = Join-Path $PSScriptRoot "auto-run-guard.ps1"
-$gw = (Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
-if (-not $gw) { $gw = "192.168.0.1" }
 
-$modeStr = if ($AutoSwitch) { "AUTO-SWITCH WHEN IDLE (Game & Discord Voice Protected, ${CooldownMinutes}m cooldown)" } else { "ALERT-ONLY (Never disconnects tunnel)" }
+$modeStr = if ($AutoSwitch) { "AUTO-SWITCH WHEN IDLE (Game & Voice Protected, ${CooldownMinutes}m cooldown)" } else { "ALERT-ONLY (Never disconnects tunnel)" }
 Write-Host "=== WARP Watchdog Started — Mode: $modeStr ===" -ForegroundColor Cyan
 Write-Host "Threshold: ${DegradedThresholdSec}s sustained degradation | Press Ctrl+C to stop." -ForegroundColor DarkGray
 
-function Show-AlertPopup {
+function Show-WindowsAlert {
     param([string]$Title, [string]$Body)
     Write-Host "!!! ALERT [$((Get-Date).ToString('HH:mm:ss'))] $Title — $Body" -ForegroundColor Red
+    try { [console]::Beep(880, 180) } catch {}
     try {
-        [console]::Beep(880, 200)
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+        $ni = New-Object System.Windows.Forms.NotifyIcon
+        $ni.Icon = [System.Drawing.SystemIcons]::Warning
+        $ni.BalloonTipTitle = $Title
+        $ni.BalloonTipText  = $Body
+        $ni.Visible = $true
+        $ni.ShowBalloonTip(5000)
+        Start-Sleep -Milliseconds 300
+        $ni.Dispose()
     } catch {}
 }
 
@@ -82,19 +90,32 @@ while ($true) {
     }
 
     if ($degradedSec -ge $DegradedThresholdSec -and -not $alertedCurrentEpisode) {
-        $alertedCurrentEpisode = $true
         if ($AutoSwitch) {
             $sinceSwitch = ((Get-Date) - $lastSwitchTime).TotalMinutes
             if ($sinceSwitch -ge $CooldownMinutes) {
-                Show-AlertPopup -Title "WARP Degraded >= ${DegradedThresholdSec}s" -Body "Checking if idle (no game / no Discord voice) to run BKK-Best-Now..."
-                & $guardScript -Trigger Manual -CooldownMinutes $CooldownMinutes
-                $lastSwitchTime = Get-Date
-                $degradedSec = 0
+                Write-Host "[$((Get-Date).ToString('HH:mm:ss'))] Degradation >= ${DegradedThresholdSec}s — invoking guarded BKK-Best-Now..." -ForegroundColor Yellow
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $guardScript -Trigger Manual -CooldownMinutes $CooldownMinutes
+                $code = $LASTEXITCODE
+                if ($code -eq 0) {
+                    Show-WindowsAlert -Title "WARP Switched Route" -Body "Auto-switched away from degraded tunnel ($curEp) via BKK-Best-Now."
+                    $lastSwitchTime = Get-Date
+                    $alertedCurrentEpisode = $true
+                    $degradedSec = 0
+                } elseif ($code -eq 2) {
+                    # User is in a game or active voice call — defer and re-check in 30s without burning cooldown!
+                    Write-Host "[$((Get-Date).ToString('HH:mm:ss'))] Deferred: User in game/voice call. Will re-check in 30s..." -ForegroundColor Yellow
+                    $degradedSec = [math]::Max(0, $DegradedThresholdSec - 30)
+                } else {
+                    # Skipped by lock/cooldown
+                    $degradedSec = [math]::Max(0, $DegradedThresholdSec - 30)
+                }
             } else {
-                Show-AlertPopup -Title "WARP Degraded >= ${DegradedThresholdSec}s" -Body "Auto-switch suppressed by ${CooldownMinutes}m cooldown ($([math]::Round($sinceSwitch,1))m elapsed)."
+                $alertedCurrentEpisode = $true
+                Show-WindowsAlert -Title "WARP Degraded ($curEp)" -Body "Auto-switch suppressed by ${CooldownMinutes}m cooldown ($([math]::Round($sinceSwitch,1))m elapsed)."
             }
         } else {
-            Show-AlertPopup -Title "WARP Degraded >= ${DegradedThresholdSec}s ($curEp)" -Body "Run START.bat -> [2] BKK-Best-Now after your match/call to switch to a cleaner dorm WAN."
+            $alertedCurrentEpisode = $true
+            Show-WindowsAlert -Title "WARP Degraded >= ${DegradedThresholdSec}s ($curEp)" -Body "Run START.bat -> [2] BKK-Best-Now after your match/call to switch to a cleaner dorm WAN."
         }
     }
 

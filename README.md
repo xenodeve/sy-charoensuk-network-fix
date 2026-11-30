@@ -53,9 +53,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-ro
 | :--- | :--- |
 | [`START.bat`](START.bat) / [`start.ps1`](start.ps1) | **Control Hub กลาง:** ดับเบิลคลิกเพื่อเลือกใช้งานทุกสคริปต์จากเมนูเดียว |
 | [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | **(Windows)** ติดตั้ง Cloudflare WARP + แก้ Radmin VPN + รัน **`BKK-Best-Now`** อัตโนมัติ (รองรับ `-InstallScheduler`) |
-| [`scripts/install-auto-scheduler.ps1`](scripts/install-auto-scheduler.ps1) | **ติดตั้ง/ถอน Windows Task Scheduler:** รัน `BKK-Best-Now` อัตโนมัติตอน Logon & Network Change (`Event 10000`) ผ่านตัวกันลูป |
-| [`scripts/auto-run-guard.ps1`](scripts/auto-run-guard.ps1) | **ตัวกันลูปและกันหลุดกลางเกม:** กรอง virtual adapter (`CloudflareWARP`), ล็อกไฟล์ + Cooldown 10 นาที, และเช็กว่าไม่กำลังเล่นเกมหรืออยู่ในห้องเสียง Discord |
-| [`scripts/warp-watchdog.ps1`](scripts/warp-watchdog.ps1) | **Passive Watchdog (< 1 Kbps):** แจ้งเตือนเมื่อ WARP แย่เกิน 60 วิ (ค่าเริ่มต้น Alert-Only ไม่ตัดเน็ต; รองรับ `-AutoSwitch` เฉพาะตอนไม่ได้เล่นเกม/ไม่คุย Discord พร้อม Cooldown 15 นาที) |
+| [`scripts/install-auto-scheduler.ps1`](scripts/install-auto-scheduler.ps1) | **ติดตั้ง/ถอน Windows Task Scheduler:** รัน `BKK-Best-Now` อัตโนมัติตอน Logon & Network Change (`Event 10000`) ผ่านตัวกันลูป *(หมายเหตุ: หากย้ายโฟลเดอร์ Repo ให้รันสคริปต์นี้ซ้ำเพื่ออัปเดต path)* |
+| [`scripts/auto-run-guard.ps1`](scripts/auto-run-guard.ps1) | **ตัวกันลูปและกันหลุดกลางเกม:** กรอง virtual adapter (`CloudflareWARP`), ล็อกไฟล์ + Cooldown 10 นาที, เช็กโปรเซสเกม และเช็กไมโครโฟนที่เปิดใช้งานอยู่ของ Discord/Zoom/Teams ผ่าน Windows `ConsentStore` |
+| [`scripts/warp-watchdog.ps1`](scripts/warp-watchdog.ps1) | **Passive Watchdog (< 1 Kbps):** แจ้งเตือนผ่าน Windows Notification เมื่อ WARP แย่เกิน 60 วิ (ค่าเริ่มต้น Alert-Only; รองรับ `-AutoSwitch` เฉพาะตอนไม่ได้เล่นเกม/ไม่ใช้ไมค์ และรอสลับให้หลังจบแมตช์อัตโนมัติ) |
 | [`scripts/macos-install-and-apply-warp.sh`](scripts/macos-install-and-apply-warp.sh) | **(macOS)** ติดตั้ง WARP (ผ่าน Homebrew) + จูน BKK + สลับโปรไฟล์ได้ในตัวเดียว |
 | [`scripts/generate-mobile-wireguard.ps1`](scripts/generate-mobile-wireguard.ps1) | **(Android / iOS / iPadOS)** สร้างไฟล์ `.conf` แยกคีย์ต่อเครื่อง + **QR Code PNG แบบ Offline** สำหรับแอป WireGuard |
 | [`scripts/map-bkk-to-wans.ps1`](scripts/map-bkk-to-wans.ps1) | **สแกน `TTL=3/4` (~15 วิ):** จับคู่ IP `188.114.96–99.x` เข้ากับสาย WAN จริงของหอพักเฉพาะ LAN IP ของเครื่องนั้น (ทั้ง `:500` และ `:2408`) |
