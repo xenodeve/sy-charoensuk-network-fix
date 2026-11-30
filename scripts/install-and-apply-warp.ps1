@@ -1,26 +1,31 @@
 ﻿<#
 .SYNOPSIS
-    One-Click Installer & Tuner for Cloudflare WARP (S.Y. Charoensuk / Multi-WAN Dorm Fix)
+    One-Click Installer & Adaptive Tuner for Cloudflare WARP (S.Y. Charoensuk / Multi-WAN Dorm Fix)
 .DESCRIPTION
     1. Installs Cloudflare WARP via winget if not already installed.
     2. Registers WARP (if not yet registered).
-    3. Enables 1.1.1.1 for Families (Block Malware: 1.1.1.2).
-    4. Detects Radmin VPN (if installed), lowers its InterfaceMetric to 500 (when run as Admin),
+    3. Detects Radmin VPN (if installed), lowers its InterfaceMetric to 500 (when run as Admin),
        and adds 26.0.0.0/8 to WARP Split Tunnel Exclude so Radmin VPN keeps working.
-    5. Configures WireGuard protocol + verified Bangkok (BKK) UDP Port 500 endpoint (188.114.98.1:500).
-    6. Connects and verifies warp=on, colo=BKK, and Network: healthy.
+    4. Enables 1.1.1.1 for Families (Block Malware: 1.1.1.2).
+    5. Runs BKK-Best-Now (TTL=3/4 WAN mapping + 20Hz UDP test across all reachable dorm WANs)
+       to automatically pick the cleanest BKK WireGuard endpoint for YOUR LAN IP & time of day
+       (or uses a fixed -Endpoint if explicitly specified).
+    6. Optionally installs Windows Task Scheduler automation (-InstallScheduler).
 #>
 
 param(
-    [string]$Endpoint = "188.114.98.1:500",
+    [string]$Endpoint = "",
     [switch]$SkipMalwareDns,
-    [switch]$SkipRadminFix
+    [switch]$SkipRadminFix,
+    [switch]$InstallScheduler
 )
 
 $ErrorActionPreference = "Continue"
 $warpExe = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
+$switchScript = Join-Path $PSScriptRoot "switch-route.ps1"
+$schedScript  = Join-Path $PSScriptRoot "install-auto-scheduler.ps1"
 
-Write-Host "=== S.Y. Charoensuk Network Fix — Cloudflare WARP Installer & Tuner ===" -ForegroundColor Cyan
+Write-Host "=== S.Y. Charoensuk Network Fix — Cloudflare WARP Installer & Adaptive Tuner ===" -ForegroundColor Cyan
 
 # 1. Check / Install Cloudflare WARP
 if (-not (Test-Path $warpExe)) {
@@ -83,28 +88,32 @@ if (-not $SkipMalwareDns) {
     Write-Host "[4/6] Skipping DNS Families change." -ForegroundColor DarkGray
 }
 
-# 5. Apply WireGuard + BKK Endpoint
-Write-Host "[5/6] Configuring WireGuard + Endpoint $Endpoint..." -ForegroundColor Cyan
-& $warpExe disconnect | Out-Null
-Start-Sleep -Seconds 1
-& $warpExe tunnel protocol set WireGuard | Out-Null
-Start-Sleep -Seconds 2
-& $warpExe tunnel endpoint set $Endpoint | Out-Null
-Start-Sleep -Seconds 1
-& $warpExe connect | Out-Null
-Write-Host "      Waiting 8 seconds for tunnel handshake..." -ForegroundColor Yellow
-Start-Sleep -Seconds 8
+# 5. Select & Apply Optimal BKK Endpoint (Adaptive BKK-Best-Now by default)
+if ([string]::IsNullOrWhiteSpace($Endpoint)) {
+    Write-Host "[5/6] Running BKK-Best-Now to auto-map YOUR dorm WANs and pick the cleanest route right now..." -ForegroundColor Cyan
+    & $switchScript -Profile "BKK-Best-Now"
+} else {
+    Write-Host "[5/6] Configuring WireGuard + Fixed Endpoint $Endpoint..." -ForegroundColor Cyan
+    & $warpExe disconnect | Out-Null
+    Start-Sleep -Seconds 1
+    & $warpExe tunnel protocol set WireGuard | Out-Null
+    Start-Sleep -Seconds 2
+    & $warpExe tunnel endpoint set $Endpoint | Out-Null
+    Start-Sleep -Seconds 1
+    & $warpExe connect | Out-Null
+    Start-Sleep -Seconds 8
+    & $warpExe status
+    curl.exe -s --max-time 6 https://1.1.1.1/cdn-cgi/trace | Select-String "ip=|loc=|colo=|warp="
+}
 
-# 6. Verify
-Write-Host "[6/6] Verifying connection..." -ForegroundColor Cyan
-& $warpExe status
-& $warpExe tunnel stats | Select-String "Endpoints:|Estimated latency:|Estimated loss:"
-$trace = (curl.exe -s --max-time 6 https://1.1.1.1/cdn-cgi/trace) -join "`n"
-$trace -split "`n" | Select-String "ip=|loc=|colo=|warp="
+# 6. Optional: Auto-Scheduler setup
+if ($InstallScheduler) {
+    Write-Host "[6/6] Installing Windows Task Scheduler automation (Logon + Event 10000)..." -ForegroundColor Cyan
+    & $schedScript
+} else {
+    Write-Host "[6/6] Tip: To auto-select the cleanest WAN on logon/network change, run:" -ForegroundColor DarkGray
+    Write-Host "      .\scripts\install-auto-scheduler.ps1" -ForegroundColor DarkGray
+}
 
 Write-Host ""
-Write-Host "=== Quick Ping Test to 1.1.1.1 ===" -ForegroundColor Cyan
-ping -n 4 1.1.1.1 | Select-String "Reply|Lost|Average"
-
-Write-Host ""
-Write-Host "Done! If status is Connected and colo=BKK, your tunnel is active." -ForegroundColor Green
+Write-Host "Done! Your Cloudflare WARP BKK tunnel is configured." -ForegroundColor Green

@@ -2,9 +2,10 @@
 .SYNOPSIS
     S.Y. Charoensuk Network Fix — Interactive Central Hub
 .DESCRIPTION
-    Central interactive menu launcher for all Cloudflare WARP installation,
-    dorm WAN-line mapping (TTL=3/4), instant cleanest-WAN selection, mobile QR generation
-    (Android/iPad/iOS), Multi-WAN STUN diagnostics, and gaming UDP benchmarks.
+    Central interactive menu launcher for Cloudflare WARP installation,
+    dorm WAN-line mapping (TTL=3/4), instant cleanest-WAN selection (BKK-Best-Now),
+    loop-protected Windows Task Scheduler automation, Game/Discord-aware Watchdog,
+    mobile QR generation (Android/iPad/iOS), STUN diagnostics, and gaming UDP benchmarks.
 #>
 
 $ErrorActionPreference = "Continue"
@@ -29,28 +30,29 @@ function Show-Banner {
     if (Test-Path $wanJson) {
         try {
             $wd = Get-Content $wanJson -Raw | ConvertFrom-Json
-            $summary = ($wd.Profiles | ForEach-Object { "$($_.Profile)=$($_.Endpoint)" }) -join " | "
+            $summary = ($wd.Profiles | Select-Object -First 3 | ForEach-Object { "$($_.Profile)=$($_.Endpoint500)" }) -join " | "
             Write-Host "  Mapped WANs : $summary" -ForegroundColor DarkGray
         } catch {}
     }
     Write-Host "------------------------------------------------------------------" -ForegroundColor DarkGray
     Write-Host ""
-    Write-Host "  [Daily Use & WAN Selector]" -ForegroundColor Yellow
-    Write-Host "    1) Install & Tune WARP on Windows (First-Time Setup)"
-    Write-Host "    2) Quick-Pick Cleanest Dorm WAN Right Now (~50s)  [RECOMMENDED]"
+    Write-Host "  [Daily Use & Automation]" -ForegroundColor Yellow
+    Write-Host "    1) Install & Adaptive-Tune WARP on Windows (First-Time Setup)"
+    Write-Host "    2) Quick-Pick Cleanest Dorm WAN Right Now (BKK-Best-Now) [RECOMMENDED]"
     Write-Host "    3) Switch Dorm WAN Manually (BKK-WAN1 / WAN2 / WAN3 / MASQUE)"
     Write-Host "    4) Re-Map Dorm WAN Lines for Current LAN IP (TTL=3/4, ~15s)"
-    Write-Host "    5) Generate WireGuard + QR Code for Android / iPad / iPhone"
+    Write-Host "    5) Install / Uninstall Auto-Scheduler (Logon + Event 10000)"
+    Write-Host "    6) Start Passive Watchdog (Alert-Only / Idle Auto-Switch)"
+    Write-Host "    7) Generate WireGuard + QR Code for Android / iPad / iPhone"
     Write-Host ""
     Write-Host "  [Deep Diagnostics & Benchmarks]" -ForegroundColor Yellow
-    Write-Host "    6) Full Auto-Tune Across All Subnets (~7 min, Any Dorm / ISP)"
-    Write-Host "    7) Check Multi-WAN / NAT Type & Per-WAN UDP Health (STUN)"
-    Write-Host "    8) Benchmark 6 Routes x 3 Min + Service Log Audit (~18 min)"
-    Write-Host "    9) Benchmark Gaming / Valorant Real UDP 10Hz (~6.5 min)"
+    Write-Host "    8) Full Auto-Tune Across All Subnets (~7 min, Any Dorm / ISP)"
+    Write-Host "    9) Check Multi-WAN / NAT Type & Per-WAN UDP Health (STUN)"
+    Write-Host "   10) Benchmark 6 Routes x 3 Min / Gaming Valorant 10Hz UDP"
     Write-Host ""
     Write-Host "  [Status & Docs]" -ForegroundColor Yellow
-    Write-Host "   10) Live Check (Status, Trace colo=BKK, Ping 1.1.1.1)"
-    Write-Host "   11) Open Mobile / macOS Guide & Network Audit Report"
+    Write-Host "   11) Live Check (Status, Trace colo=BKK, Ping 1.1.1.1)"
+    Write-Host "   12) Open Mobile / macOS Guide & Network Audit Report"
     Write-Host "    0) Exit"
     Write-Host ""
 }
@@ -62,7 +64,7 @@ function Pause-Return {
 
 while ($true) {
     Show-Banner
-    $choice = Read-Host "Select an option [0-11]"
+    $choice = Read-Host "Select an option [0-12]"
 
     switch ($choice.Trim()) {
         "1" {
@@ -104,6 +106,24 @@ while ($true) {
         }
         "5" {
             Write-Host ""
+            Write-Host "  1) Install Auto-Scheduler (Logon + Event 10000, 10-min cooldown & Game/Discord safe)"
+            Write-Host "  2) Uninstall Auto-Scheduler Tasks"
+            $sChoice = Read-Host "Choose [1-2]"
+            if ($sChoice -eq "1") { & (Join-Path $scriptsDir "install-auto-scheduler.ps1") }
+            elseif ($sChoice -eq "2") { & (Join-Path $scriptsDir "install-auto-scheduler.ps1") -Uninstall }
+            Pause-Return
+        }
+        "6" {
+            Write-Host ""
+            Write-Host "  1) Alert-Only Mode (Recommended — never disconnects tunnel, warns if degraded >= 60s)"
+            Write-Host "  2) Auto-Switch When Idle (Auto-switches ONLY when no game & no Discord Voice active)"
+            $wChoice = Read-Host "Choose [1-2]"
+            if ($wChoice -eq "1") { & (Join-Path $scriptsDir "warp-watchdog.ps1") }
+            elseif ($wChoice -eq "2") { & (Join-Path $scriptsDir "warp-watchdog.ps1") -AutoSwitch }
+            Pause-Return
+        }
+        "7" {
+            Write-Host ""
             Write-Host "Examples: 'android,ipad' or 'android' or 'ipad,iphone'" -ForegroundColor DarkGray
             $devInput = Read-Host "Enter device names separated by comma (Enter = android,ipad)"
             if ([string]::IsNullOrWhiteSpace($devInput)) {
@@ -119,7 +139,7 @@ while ($true) {
             }
             Pause-Return
         }
-        "6" {
+        "8" {
             Write-Host ""
             $secInput = Read-Host "Benchmark seconds per route (press Enter for default 90s)"
             if ($secInput -match "^\d+$" -and [int]$secInput -ge 30) {
@@ -129,7 +149,7 @@ while ($true) {
             }
             Pause-Return
         }
-        "7" {
+        "9" {
             Write-Host ""
             $disc = Read-Host "Temporarily disconnect WARP during STUN test and reconnect after? (Y/n)"
             $wasConn = $false
@@ -144,17 +164,18 @@ while ($true) {
             }
             Pause-Return
         }
-        "8" {
-            Write-Host ""
-            & (Join-Path $scriptsDir "benchmark-routes.ps1")
-            Pause-Return
-        }
-        "9" {
-            Write-Host ""
-            & (Join-Path $scriptsDir "benchmark-gaming-udp.ps1")
-            Pause-Return
-        }
         "10" {
+            Write-Host ""
+            Write-Host "  1) Benchmark 6 Routes x 3 Min + Service Log Audit (~18 min)"
+            Write-Host "  2) Benchmark Gaming / Valorant Real UDP 10Hz (~6.5 min)"
+            Write-Host "  3) Start Zero-Impact Live Gaming Monitor (< 1 Kbps)"
+            $bChoice = Read-Host "Choose [1-3]"
+            if ($bChoice -eq "1") { & (Join-Path $scriptsDir "benchmark-routes.ps1") }
+            elseif ($bChoice -eq "2") { & (Join-Path $scriptsDir "benchmark-gaming-udp.ps1") }
+            elseif ($bChoice -eq "3") { & (Join-Path $scriptsDir "monitor-gaming-live.ps1") }
+            Pause-Return
+        }
+        "11" {
             Write-Host ""
             if (Test-Path $warpExe) {
                 & $warpExe status
@@ -167,7 +188,7 @@ while ($true) {
             ping -n 4 1.1.1.1 | Select-String "Reply|Lost|Average"
             Pause-Return
         }
-        "11" {
+        "12" {
             Write-Host ""
             Write-Host "  1) Mobile & macOS Guide (docs/MOBILE_AND_MACOS_GUIDE.md)"
             Write-Host "  2) Full Network Audit Report (docs/NETWORK_AUDIT_REPORT.md)"
@@ -181,7 +202,7 @@ while ($true) {
             break
         }
         default {
-            Write-Warning "Invalid option. Please enter 0-11."
+            Write-Warning "Invalid option. Please enter 0-12."
             Start-Sleep -Seconds 1
         }
     }

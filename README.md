@@ -3,10 +3,11 @@
 ชุดสคริปต์และคู่มือแก้ปัญหาเน็ตหอพัก **S.Y. Charoensuk** (รวมถึงหอพัก/เครือข่ายอื่นที่มีปัญหา **Discord Voice ติด `RTC Connecting`**, **Roblox ติด `Timeout`**, **Valorant โดนดีดไปเซิร์ฟมุมไบ / เสี่ยงค้างโหลดแมพ AFK**, และ **Bufferbloat ตอนโหลดเต็มสปีด**) ด้วยการจูน **Cloudflare WARP (WireGuard → Bangkok `BKK`) + ระบบเลือกสาย WAN อัตโนมัติ (`TTL=3/4` + `BKK-Best-Now`)**
 
 > **ทำไมต้องใช้ชุดจูนนี้? (ผลตรวจสอบจากข้อมูลจริง):**
-> - **ต้นตอที่ยืนยันได้จาก Multi-STUN + `TTL=3/4` Fingerprinting:** หอพักใช้ **Multi-WAN Load Balancing แบบ `both-addresses` (Hash จาก `src-ip + dst-ip`)** โดยพบอย่างน้อย 3 สาย WAN ที่ใช้งานได้ (`100.98.160.1`, `100.97.224.1`, `10.168.122.69`) **และพบสาย WAN ที่บล็อก/Drop UDP Handshake (`hop4:58.64.111.49/.51`)** ซึ่งเป็นสาเหตุให้ Discord (`RTC Connecting`), Roblox (`Timeout`), และ **Valorant โดนดีดไปเซิร์ฟมุมไบ / เสี่ยงค้างโหลดแมพ AFK**
-> - **สิ่งที่ WARP (`WireGuard | BKK`) + `BKK-Best-Now` ช่วยแก้:** คัดสาย `58.64.111.x` ทิ้งอัตโนมัติ แล้วล็อกการเชื่อมต่อทั้งหมดส่งไปยัง **Destination IP เดียวในกรุงเทพฯ** บนสาย WAN ที่โล่งที่สุด ณ เวลานั้น:
->   - **WARP ค่าเริ่มต้น (`SIN`) พังหนักตอน 2 ทุ่ม:** ปิงพุ่ง **`116.5 ms`** + **UDP Loss `9.42%`** (`934` Spike > 80ms จาก 1,200 แพ็กเก็ต)
->   - **WARP ล็อก `BKK` เอาอยู่ตอน 2–4 ทุ่ม (Monitor เล่น Valorant จริง 31 นาที):** ปิงอุโมงค์เข้าไทย **`4.5 ms`** (P95 `9 ms`, **`0`** Drop, **`0`** Spike ≥ 20ms จาก 931 ตัวอย่าง), ในเกม Valorant ลงสิงคโปร์ตลอดที่ **`35–37 ms` / `0%` Packet Loss** (`94.2%` ของเวลานิ่ง `healthy`), และ Upload Bufferbloat P95 ลดจาก `96.68 ms` → **`19.38 ms`**
+> - **ต้นตอที่ยืนยันได้จาก Multi-STUN + `TTL=3/4` Fingerprinting:** หอพักใช้ **Multi-WAN Load Balancing แบบ `both-addresses` (Hash จาก `src-ip + dst-ip`)** โดยพบ 3 สาย WAN ที่ต่อ WireGuard ได้ (`100.98.160.1`, `100.97.224.1`, `10.168.122.69`) **และสาย `hop4:58.64.111.49/.51` ที่ยืนยันว่าบล็อก/Drop WireGuard Handshake** *(ส่วน UDP ทั่วไปยังไม่ได้เทสแยก)*
+> - **ข้อดีจริงของ WARP (`BKK`) + `BKK-Best-Now` (เทียบอย่างตรงไปตรงมา):**
+>   - **แก้ปัญหาไม่ต้องลุ้นว่าปลายทางจะแฮชไปตกสายที่มีปัญหา:** จบอาการ Discord (`RTC Connecting`), Roblox (`Timeout`), และ Valorant โดนดีดไปเซิร์ฟมุมไบ (ห้ามใช้ค่าเริ่มต้น `SIN` เพราะตอน 2 ทุ่มพังหนักถึง `116.5 ms` / `9.42%` UDP loss!)
+>   - **ทำไมต้องใช้ `BKK-Best-Now` + Auto-Scheduler แทนการปัก IP เดียวตายตัว:** ช่วงพีค 20:30 น. เส้น `98.1:500` แกว่งกว่าไม่ใช้ WARP (`P95 115.5 ms`, 48 Spike >120ms vs หอตรง `P95 94.2 ms`, 27 Spike, `0.83%` STUN loss) **แต่** เส้น `99.200:2408` ทำ **P95 `45.1 ms` / `0` Spike >120ms** (นิ่งกว่าหอตรงเกือบ 2 เท่า แม้ Raw STUN loss ช่วง 20:41 จะ `2.58%` และลงเหลือ `0.00%` ตอน 21:20) — พอมีระบบเลือกสายอัตโนมัติ (กันลูป Event 10000 + ไม่ตัดตอนเล่นเกมหรือคุย Discord Voice) จึงได้สาย WAN ที่โล่งที่สุดตามเวลาจริงเสมอ
+>   - **ผล Monitor เล่น Valorant จริง 31 นาทีช่วงพีค (`21:27–21:58`):** ปิงอุโมงค์เข้าไทย **`4.5 ms`** (P95 `9 ms`, `0` Drop, `0` Spike ≥ 20ms จาก 931 ตัวอย่าง), ในเกมลงสิงคโปร์ตลอด **`35–37 ms` / `0%` Packet Loss** (`94.2%` ของเวลานิ่ง `healthy`)
 
 ---
 
@@ -51,7 +52,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-ro
 | ไฟล์ | หน้าที่ |
 | :--- | :--- |
 | [`START.bat`](START.bat) / [`start.ps1`](start.ps1) | **Control Hub กลาง:** ดับเบิลคลิกเพื่อเลือกใช้งานทุกสคริปต์จากเมนูเดียว |
-| [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | **(Windows)** ติดตั้ง Cloudflare WARP (ถ้ายังไม่มี) + จูนค่าแนะนำ + แก้ Radmin VPN อัตโนมัติ |
+| [`scripts/install-and-apply-warp.ps1`](scripts/install-and-apply-warp.ps1) | **(Windows)** ติดตั้ง Cloudflare WARP + แก้ Radmin VPN + รัน **`BKK-Best-Now`** อัตโนมัติ (รองรับ `-InstallScheduler`) |
+| [`scripts/install-auto-scheduler.ps1`](scripts/install-auto-scheduler.ps1) | **ติดตั้ง/ถอน Windows Task Scheduler:** รัน `BKK-Best-Now` อัตโนมัติตอน Logon & Network Change (`Event 10000`) ผ่านตัวกันลูป |
+| [`scripts/auto-run-guard.ps1`](scripts/auto-run-guard.ps1) | **ตัวกันลูปและกันหลุดกลางเกม:** กรอง virtual adapter (`CloudflareWARP`), ล็อกไฟล์ + Cooldown 10 นาที, และเช็กว่าไม่กำลังเล่นเกมหรืออยู่ในห้องเสียง Discord |
+| [`scripts/warp-watchdog.ps1`](scripts/warp-watchdog.ps1) | **Passive Watchdog (< 1 Kbps):** แจ้งเตือนเมื่อ WARP แย่เกิน 60 วิ (ค่าเริ่มต้น Alert-Only ไม่ตัดเน็ต; รองรับ `-AutoSwitch` เฉพาะตอนไม่ได้เล่นเกม/ไม่คุย Discord พร้อม Cooldown 15 นาที) |
 | [`scripts/macos-install-and-apply-warp.sh`](scripts/macos-install-and-apply-warp.sh) | **(macOS)** ติดตั้ง WARP (ผ่าน Homebrew) + จูน BKK + สลับโปรไฟล์ได้ในตัวเดียว |
 | [`scripts/generate-mobile-wireguard.ps1`](scripts/generate-mobile-wireguard.ps1) | **(Android / iOS / iPadOS)** สร้างไฟล์ `.conf` แยกคีย์ต่อเครื่อง + **QR Code PNG แบบ Offline** สำหรับแอป WireGuard |
 | [`scripts/map-bkk-to-wans.ps1`](scripts/map-bkk-to-wans.ps1) | **สแกน `TTL=3/4` (~15 วิ):** จับคู่ IP `188.114.96–99.x` เข้ากับสาย WAN จริงของหอพักเฉพาะ LAN IP ของเครื่องนั้น (ทั้ง `:500` และ `:2408`) |
