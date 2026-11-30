@@ -5,15 +5,15 @@
     Because Multi-WAN PCC (both-addresses) hashes (src-ip + dst-ip), each room's LAN IP maps
     different 188.114.x.x IPs to different dorm WAN lines.
     This script probes 24 Cloudflare BKK IPs using TTL=3 (and TTL=4 when Hop 3 is hidden),
-    groups them by distinct upstream ISP Gateway, picks the lowest-latency BKK endpoint per WAN,
-    and saves personalized BKK-WAN1, BKK-WAN2, BKK-WAN3 profiles to ./results/wan-profiles.json.
+    groups them by distinct upstream ISP Gateway, picks the best low-latency BKK IPs per WAN,
+    and saves personalized BKK-WAN1..N profiles (with both :500 and :2408 candidates) to
+    ./results/wan-profiles.json.
 .EXAMPLE
     .\scripts\map-bkk-to-wans.ps1
-    .\scripts\map-bkk-to-wans.ps1 -Port 2408
 #>
 
 param(
-    [int]$Port = 500,
+    [int]$DefaultPort = 500,
     [switch]$KeepDisconnected
 )
 
@@ -75,13 +75,16 @@ foreach ($g in $groups) {
     $sorted = $g.Group | Sort-Object DirectRttMs, IP
     $best = $sorted | Select-Object -First 1
     $alt  = $sorted | Select-Object -Skip 1 -First 1
+    $altIp = if ($alt) { $alt.IP } else { $best.IP }
     $profiles += [PSCustomObject]@{
         Profile      = "BKK-WAN$idx"
         WanSignature = $g.Name
-        Endpoint     = "$($best.IP):$Port"
-        AltEndpoint  = if ($alt) { "$($alt.IP):2408" } else { "$($best.IP):2408" }
+        Endpoint     = "$($best.IP):$DefaultPort"
+        Endpoint500  = "$($best.IP):500"
+        Endpoint2408 = "${altIp}:2408"
         DirectRttMs  = $best.DirectRttMs
         SampleCount  = $g.Count
+        AllIPs       = @($sorted | ForEach-Object { $_.IP })
     }
     $idx++
 }
@@ -89,14 +92,13 @@ foreach ($g in $groups) {
 $payload = [PSCustomObject]@{
     LanIP     = $lanIp
     Timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
-    Port      = $Port
     Profiles  = $profiles
 }
 $payload | ConvertTo-Json -Depth 4 | Set-Content -Path $outJson -Encoding UTF8
 
 Write-Host ""
 Write-Host "=== DISCOVERED DORM WAN PROFILES (Saved to results/wan-profiles.json) ===" -ForegroundColor Green
-$profiles | Select-Object Profile, WanSignature, Endpoint, AltEndpoint, DirectRttMs, SampleCount | Format-Table -AutoSize
+$profiles | Select-Object Profile, WanSignature, Endpoint500, Endpoint2408, DirectRttMs, SampleCount | Format-Table -AutoSize
 
 if ($wasConnected -and -not $KeepDisconnected) {
     Write-Host "Reconnecting WARP..." -ForegroundColor Cyan
