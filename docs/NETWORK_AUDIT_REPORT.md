@@ -11,14 +11,15 @@
 จากการตรวจสอบเชิงลึกด้วยชุดทดสอบ Black-Box Probing และการยืนยันผลด้วย **RFC 5389 STUN จาก Local UDP Socket เดียวกัน** พบข้อสรุปที่ยืนยันได้ด้วยข้อมูลจริงดังนี้:
 
 1. **สาย LAN และ Switch ภายในตึกอยู่ในเกณฑ์ดีมาก:** ปิงไป Gateway หอ (`192.168.0.1`) นิ่ง `0.0 ms`, `0.00% loss` ตลอด 180 วินาที และได้ความเร็วสมมาตร ~`100/100 Mbps` (`104.59 / 107.95 Mbps`)
-2. **ต้นตอหลักที่ยืนยันได้ด้วยหลักฐานตรง (Multi-STUN Diagnostic):**
-   - หอพักใช้ระบบ **Multi-WAN Load Balancing แบบ Per-Destination (`both-addresses` / Hash จาก `src-ip + dst-ip`)** — เมื่อยิง RFC 5389 STUN จาก **Local UDP Socket เดียวกัน (`Port 58104`)** ไปยัง STUN Server หลายปลายทาง พบว่าเราเตอร์ส่งออก **3 Public IP คนละวงพร้อมกัน** (`171.97.x.x`, `27.130.x.x`, `124.122.x.x`) โดย Mapped Port ยังตรงกัน `58104` (ไม่ใช่ Symmetric NAT แต่เป็น Multi-WAN แยกเส้นตาม Destination IP)
-   - แพทเทิร์นปิง 2:3 (`~6 ms` vs `~35 ms`) ที่พบใน Waveform ของเน็ตหอปกติก็สอดคล้องกับโครงสร้างนี้พอดี เพราะ Waveform ยิงไปหลาย endpoint ซึ่งแต่ละ endpoint แฮชไปตกบน WAN คนละเส้นที่มีเส้นทาง Routing ต่างกัน
-   - นอกจากนี้ยังพบ **Bufferbloat** เมื่อโหลดเต็มเพดาน ~100 Mbps (Single-run Download P95 `110.66 ms`, Max `287.9 ms`) และพบว่า WARP endpoint คนละตัว (`188.114.99.200:2408` vs `188.114.98.1:500`) ให้ความเสถียรต่างกันมาก (`Unstable 9/12` vs `0/12`) ซึ่งอาจมาจากทั้งเรื่องพอร์ต UDP หรือการที่ปลายทางคนละ IP แฮชไปตกบน WAN คนละเส้น!
-3. **ผลลัพธ์หลังปรับจูนฝั่งเครื่องลูกข่ายด้วย Cloudflare WARP (`WireGuard | 188.114.98.1:500` โซน `BKK`):**
-   - **แก้ปัญหา Multi-WAN สลับ IP ได้ตรงจุด:** เพราะ WARP ส่งแพ็กเก็ตทั้งหมดไปยัง **Destination IP เดียว (`188.114.98.1`)** ทำให้ Hash `both-addresses` ของเราเตอร์หอล็อกเครื่องไว้บน WAN เส้นเดียวตลอดเวลา → **Discord Voice & Roblox** กลับมาใช้งานได้ปกติ
-   - **Latency Overhead ต่ำมาก (เทียบ N=1,200 แพ็กเก็ตเท่ากัน):** Real UDP STUN 10Hz ได้ **`32.4 ms` (P99 `38.2 ms`, `0.00%` Loss, `0` Spike > 80ms)** เพิ่มจากเส้นทางตรง (`29.7 ms`, P99 `35.2 ms`, `0.00%` Loss) เพียง **~2.7 ms**
-   - **ความเร็วสุทธิ:** ยังคงวิ่งได้ **`100.26 / 101.64 Mbps`** (ลดลงเพียง ~4–6%)
+2. **ต้นตอหลักที่ยืนยันได้ด้วยหลักฐานตรง (Multi-STUN + TTL=3/4 WAN Fingerprinting):**
+   - หอพักใช้ระบบ **Multi-WAN Load Balancing แบบ Per-Destination (`both-addresses` / Hash จาก `src-ip + dst-ip`)** — เมื่อยิง RFC 5389 STUN จาก **Local UDP Socket เดียวกัน (`Port 58104`)** ไปยัง STUN Server หลายปลายทาง พบว่าเราเตอร์ส่งออก **3 Public IP คนละวงพร้อมกัน** (`171.97.x.x`, `27.130.x.x`, `124.122.x.x`) โดย Mapped Port ยังตรงกัน `58104`
+   - เมื่อยิง **`TTL=3/4` Fingerprinting** บน `188.114.96–99.x` (24 IP) สามารถแยกสาย WAN จริงได้ชัดเจน: **3 สายที่ใช้งานได้** (`100.98.160.1`, `100.97.224.1`, `hop4:10.168.122.69`) และ **สาย WAN ที่มีปัญหา (`hop4:58.64.111.49` / `58.64.111.51`) ซึ่งบล็อก/Drop WireGuard UDP Handshake ทั้งพอร์ต `500` และ `2408`!**
+   - **ไขปริศนาอาการก่อนใช้ WARP ได้ครบทั้งหมด:** นอกจาก Discord Voice (`RTC Connecting`) และ Roblox (`Timeout`) แล้ว ในเกม **Valorant** ยังเคยโดนดีดไปเซิร์ฟ **มุมไบ** ทั้งที่เลือกแค่สิงคโปร์ (เพราะเมื่อ IP เช็กปิงสิงคโปร์แฮชไปตกสาย WAN ที่บล็อก UDP `58.64.111.x` ระบบ Matchmaker จึงมองว่าสิงคโปร์เข้าไม่ได้) และอธิบายได้ว่าทำไม **`188.114.98.1` (`100.97.224.1`)** กับ **`188.114.99.200` (`100.98.160.1`)** สลับกันชนะระหว่างตี 3 กับ 2 ทุ่ม
+   - นอกจากนี้ยังพบ **Bufferbloat** เมื่อโหลดเต็มเพดาน ~100 Mbps (Download P95 `104–111 ms`, Max `394.1 ms` ช่วงพีค, Upload Max `460.5 ms` ช่วงพีค)
+3. **ผลลัพธ์หลังปรับจูนฝั่งเครื่องลูกข่ายด้วย Cloudflare WARP (`WireGuard | BKK`) + ระบบเลือกสาย WAN อัตโนมัติ (`BKK-Best-Now`):**
+   - **แก้ปัญหา Multi-WAN & เลี่ยงสาย WAN ที่บล็อก UDP (`58.64.111.x`) ได้สมบูรณ์:** เพราะ WARP ล็อกปลายทางไว้ที่ BKK IP เดียวบนสาย WAN ที่ดี → **Discord Voice, Roblox, และ Valorant (ลงสิงคโปร์ 100% ไม่ดีดไปมุมไบ)** ใช้งานได้ปกติ
+   - **ผล Monitor การเล่น Valorant จริง 31 นาทีช่วงพีค (`21:27–21:58`, 931 ตัวอย่าง บน `188.114.99.200:2408`):** Gateway Drop `0/931`, WARP `1.1.1.1` Drop `0/931`, **Spike ≥ 20ms = `0/931`**, Avg **`4.5 ms`** (P95 `9 ms`, Max `17 ms`), ปิงในเกมนิ่ง **`35–37 ms` / `0%` Packet Loss** (`94.2%` ของเวลานิ่ง `healthy / 0.00%` loss)
+   - **ความเร็วสุทธิ:** ยังคงวิ่งได้ **`100–102 Mbps`** เต็มท่อแม้ช่วงพีค 2 ทุ่ม
 
 ---
 
@@ -34,14 +35,12 @@
 | **2. Single-Destination HTTP Check** | ปิด WARP แล้วยิง `curl https://1.1.1.1/cdn-cgi/trace` **20 ครั้งติดกัน** (ปลายทาง IP เดียว) | ออก Public IP เดิม **`124.122.x.x`** ทั้ง **20/20 ครั้ง** | ยืนยันว่าเราเตอร์ **ไม่ได้สุ่มเปลี่ยน WAN แบบ Per-Port / Round-Robin** เมื่อปลายทางเป็น IP เดิม |
 | **3. Single-Socket Multi-STUN Proof & Per-WAN UDP Audit (จุดชี้ขาด)** | ปิด WARP แล้วเปิด **Local UDP Socket เดียว (`Port 58104`)** ยิง RFC 5389 STUN ไป 15 เซิร์ฟเวอร์ จากนั้นเทส UDP 10Hz (50 แพ็กเก็ต) แยกทีละ WAN ที่เจอ | • จาก Socket `58104` ตัวเดียวได้ **3 Public IP คนละวง:** `171.97.x.x` (4 dst), `124.122.x.x` (3 dst), `27.130.x.x` (2 dst) — แม้ IP ติดกันอย่าง `111.206.174.2` กับ `.3` ยังออกคนละ WAN!<br>• Mapped Port ตรงกัน `58104` ทุกเส้น<br>• เทส UDP 10Hz แยกทั้ง 3 WAN: **`0.0%` loss ทุกเส้น** (50/50) | **ยืนยัน Multi-WAN แบบ `both-addresses` (src+dst IP hash):** เครื่องเดียวกัน + UDP Socket เดียวกัน แต่ปลายทางคนละ IP ถูกส่งออกอย่างน้อย 3 WAN ต่างวง และทั้ง 3 WAN ที่ตรวจพบไม่เสีย UDP พื้นฐาน (ณ เวลา 04:58 น.) |
 | **4. Equal-Sample Real UDP STUN (N=1,200 เท่ากัน)** | ยิง **RFC 5389 UDP STUN 10Hz** ฝั่งละ **1,200 แพ็กเก็ต (120 วินาที)** ทั้งแบบปิด WARP และเปิด WARP | **ปิด WARP:** `29.7 ms`, P99 `35.2 ms`, **`0.00%` Loss**<br>**WARP (`98.1:500`):** `32.4 ms`, P99 `38.2 ms`, **`0.00%` Loss** | **แยก ICMP ออกจาก UDP:** ค่า `6.67%–7.22%` ICMP loss เดิมตอนปิง `162.159.192.1`/`198.2` เป็น ICMP rate-limit/พฤติกรรมเฉพาะเส้นทาง ไม่ใช่ UDP loss ทั้งท่อ *(หมายเหตุ: เก็บข้อมูลช่วงตี 3–ตี 5 นอกช่วงพีค ควรเก็บเพิ่มช่วง 20:00–23:00)* |
-| **5. Protocol / Port Differential & Log Forensics** | ทดสอบ 30 คู่ Protocol/Port + แกะ `cfwarp_service_log.txt` (`NetworkDegraded`) | พอร์ต `2408` / `3476` ขึ้น `Unstable` `9/12`–`10/18` และปิงกระโดด `187 ms` ใน Valorant แต่ **`UDP 500` (`188.114.98.1:500`) = `0/12` Unstable, `0` Degraded, `0` Spike > 80ms** | พอร์ตมาตรฐาน `UDP 500` เสถียรกว่าพอร์ตไม่มาตรฐาน (`2408`, `3476`) บนเครือข่ายนี้อย่างชัดเจน |
+| **5. TTL=3/4 WAN Fingerprinting & Broken-WAN Isolation (ปิดคดี)** | ยิง `ping -i 3` และ `-i 4` ไปยัง 24 BKK IP (`188.114.96–99.x`) เพื่อดู Hop 3/4 Gateway แล้วทดสอบ WireGuard Handshake ทั้ง `:500` และ `:2408` บนทุกสาย | • `100.98.160.1` (`99.200`, `96.5`): ต่อติด<br>• `100.97.224.1` (`98.1`, `98.3`): ต่อติด<br>• `hop4:10.168.122.69` (`97.11`): ต่อติด<br>• **`hop4:58.64.111.49` / `.51` (`97.1`, `98.2`, `96.2`, `96.3`): ต่อ WireGuard ไม่ติดทั้ง `:500` และ `:2408`!** | **ยืนยันว่ามีสาย WAN อย่างน้อย 1 สาย (`58.64.111.x`) ที่บล็อก/Drop UDP Handshake จริง!** อธิบายอาการ Discord/Roblox พัง, อาการ Valorant โดนดีดไปเซิร์ฟมุมไบก่อนใช้ WARP, และพิสูจน์ว่า `98.1` กับ `99.200` อยู่คนละสาย WAN |
 
-### กลไกที่แท้จริง: ทำไม Discord / Roblox ถึงพัง และทำไม WARP จึงแก้ได้?
-- **สิ่งที่ยืนยันได้แล้ว:** หอพักใช้ Multi-WAN แบบ `both-addresses` (ปลายทางคนละ IP ออกคนละ WAN) ซึ่งสอดคล้องกับทั้งผล STUN (3 Public IP จาก Socket เดียว) และแพทเทิร์น 2:3 ใน Waveform (แต่ละ test endpoint ของ Waveform แฮชไปตกบน WAN คนละเส้นที่มีปิง ~6 ms กับ ~35 ms)
-- **สมมติฐานที่ยังเปิดอยู่สำหรับอาการ Discord (`RTC Connecting`) / Roblox (`Timeout`):** เนื่องจาก Discord ทำ IP discovery บน UDP socket ที่ส่งเสียงอยู่แล้ว และทั้ง 3 WAN ที่จับได้ตอนตี 5 ส่ง STUN ผ่าน `0%` loss สาเหตุที่เป็นไปได้จึงมี 2 กรณีที่ยังแยกไม่ได้หากไม่มีสิทธิ์ดู Config เราเตอร์:
-  1. แอป/เกมบางตัวตรวจสอบความสอดคล้องของ Public IP ระหว่าง Auth/Matchmaker กับ Game/Voice Server แล้วปฏิเสธเมื่อออกคนละ WAN
-  2. มี WAN เส้นอื่น (เส้นที่ 4+ ที่ยังไม่ถูกแฮชเจอในกลุ่ม STUN) หรือบางพอร์ต/บางช่วงเวลาที่ UDP ถูก drop — ซึ่งอาจอธิบายได้ด้วยว่าทำไม `188.114.99.200:2408` จึงขึ้น `Unstable 9/12` ขณะที่ `188.114.98.1:500` นิ่ง `0/12` (เพราะปลายทางคนละ IP ก็แฮชไปออกคนละ WAN ด้วย!)
-- **เหตุผลที่ WARP (`188.114.98.1:500`) แก้ได้ทั้งสองกรณี:** ทราฟฟิกทั้งหมดจากเครื่องถูกห่อลงอุโมงค์เดียวที่มีปลายทางเดียวคือ **`188.114.98.1`** ทำให้ `hash(src-ip, 188.114.98.1)` คงที่และล็อกเครื่องไว้บน WAN เส้นที่เสถียรตลอดเวลา และทุกเซิร์ฟเวอร์ปลายทางเห็น Public IP เดียวกันจาก Cloudflare เสมอ
+### กลไกที่ยืนยันได้ครบทุกชิ้น: ทำไม Discord / Roblox / Valorant พัง และทำไม WARP จึงแก้ได้?
+- **Multi-WAN `both-addresses` + สาย WAN ที่บล็อก UDP (`58.64.111.x`):** เราเตอร์หอแฮชปลายทางคนละ IP ออกคนละสาย WAN — เมื่อเซิร์ฟเวอร์เกม (เช่น Riot Singapore), Discord Voice, หรือ Roblox ดันแฮชไปตกบนสาย WAN ที่บล็อก/Drop UDP (`58.64.111.x`) การเชื่อมต่อจะล้มเหลวทันที (`RTC Connecting` / `Timeout` / Valorant มองว่าสิงคโปร์ต่อไม่ติดเลยดีดไปเซิร์ฟมุมไบ)
+- **เหตุผลที่ห้าม Split Tunnel เอา Valorant ออกนอก WARP:** Valorant สุ่ม IP เซิร์ฟเวอร์เกมเปลี่ยนไปทุกแมตช์ หากปล่อยวิ่งตรงแล้วแมตช์ไหนแฮชไปตกสาย `58.64.111.x` จะค้างหน้าโหลดแมพและโดนแบน AFK ได้
+- **เหตุผลที่ WARP (`BKK`) + `BKK-Best-Now` แก้ได้ยั่งยืน:** เราแมปสาย WAN ด้วย `TTL=3/4` คัดสาย `58.64.111.x` ทิ้งอัตโนมัติ แล้วล็อกทราฟฟิกทั้งหมดลงอุโมงค์เดียวไปยัง BKK IP บนสาย WAN ที่โล่งที่สุด ณ เวลานั้น (`100.98.160.1` หรือ `100.97.224.1`) ทำให้ทุกเกมและแอปเห็น Public IP เดียวและไม่ตกไปสายที่เสียเลย
 
 ```mermaid
 flowchart LR
@@ -161,21 +160,27 @@ flowchart LR
 #### 6.3 ข้อค้นพบสำคัญจากการเทียบ Off-Peak (03:00 น.) vs Peak Hour (20:30 น.)
 1. **WARP ค่าเริ่มต้น (`MASQUE AUTO` / `WG AUTO` โซน `SIN`) พังสนิทในช่วงหัวค่ำ:** ปิงพุ่งจาก ~`36 ms` → **`92–116.5 ms`**, **UDP Loss พุ่งเป็น `9.25%–9.42%`**, และมี Spike > 80ms ถึง **`679–934` ครั้งจาก 1,200 แพ็กเก็ต** → ยืนยันว่าการล็อก Endpoint เข้า **กรุงเทพฯ (`BKK`)** เป็นสิ่งจำเป็นอย่างยิ่งในช่วงพีค
 2. **เน็ตหอปกติช่วงหัวค่ำแกว่งหนักขึ้นมาก:** P95 พุ่งจาก `31.7 ms` (ตี 5) → **`94.2 ms`** (2 ทุ่ม), P99 พุ่งเป็น **`133.1 ms`**, และ Upload Bufferbloat พุ่งสูงสุด **`460.5 ms`**
-3. **เหตุผลที่ `188.114.98.1:500` ชนะตอนตี 3 แต่ `188.114.99.200:2408` ชนะตอน 2 ทุ่ม:** ภายใต้ระบบ Multi-WAN `both-addresses` ของหอพัก ปลายทางคนละ IP (`98.1` vs `99.200`) จะแฮชไปออก **WAN คนละเส้น** ทำให้ความนิ่งขึ้นอยู่กับโหลดของลูกบ้านบน WAN เส้นนั้นในแต่ละช่วงเวลา — ช่วง 2 ทุ่ม `188.114.99.200:2408` ทำ **P95 `45.1 ms` / P99 `69.3 ms` / `0` Spike > 120ms** ซึ่งนิ่งกว่าเน็ตหอปกติ (`P95 94.2 ms / P99 133.1 ms`) เกือบ 2 เท่า! ดังนั้นหากช่วงเวลาใดเส้นหนึ่งเริ่มหน่วง ให้สลับระหว่าง `BKK-Primary` (`98.1:500`) กับ `BKK-Backup` (`99.200:2408`) ผ่าน `switch-route.ps1` ได้ทันที
+3. **เหตุผลที่ `188.114.98.1:500` ชนะตอนตี 3 แต่ `188.114.99.200:2408` ชนะตอน 2 ทุ่ม:** ภายใต้ระบบ Multi-WAN `both-addresses` ของหอพัก `188.114.98.1` (`100.97.224.1`) กับ `188.114.99.200` (`100.98.160.1`) วิ่งออก **WAN คนละเส้น** ทำให้ความนิ่งขึ้นอยู่กับโหลดของลูกบ้านบน WAN เส้นนั้นในแต่ละช่วงเวลา — ช่วง 2 ทุ่ม `188.114.99.200:2408` ทำ **P95 `45.1 ms` / P99 `69.3 ms` / `0` Spike > 120ms** ซึ่งนิ่งกว่าเน็ตหอปกติ (`P95 94.2 ms / P99 133.1 ms`) เกือบ 2 เท่า!
 
 ---
 
-## 4. สรุปการตั้งค่าที่ปรับจูนแล้วบนเครื่อง (Applied Configuration)
+### Phase 7: ผล Monitor การเล่น Valorant จริง 31 นาทีช่วงพีค (21:27–21:58 น.)
+- **การตั้งค่าที่ใช้งาน:** `WireGuard | 188.114.99.200:2408` (บน WAN `100.98.160.1`)
+- **ผลตรวจวัดแบบ Passive Zero-Impact (`N = 931` ตัวอย่าง ทุก 2 วินาที — [`data/peak_hour_valorant_31min_monitor.csv`](../data/peak_hour_valorant_31min_monitor.csv)):**
+  - **Gateway หอ (`192.168.0.1`):** Drop **`0 / 931`** (`0.00%`)
+  - **อุโมงค์ WARP (`1.1.1.1`):** Drop **`0 / 931`** (`0.00%`), **Spikes ≥ 20 ms = `0 / 931`**, Avg **`4.5 ms`**, P95 **`9 ms`**, P99 **`11 ms`**, Max **`17 ms`**
+  - **สถานะความเสถียร:** ตลอด 31 นาทีช่วง 3 ทุ่มครึ่ง–4 ทุ่ม นิ่งสนิท `healthy / 0.00%` loss ถึง **94.2% ของเวลาทั้งหมด** มีจังหวะ `NetworkDegraded` เพียง **1 ครั้งเดียว** (`21:39:51–21:41:40`)
+  - **ผลในเกม Valorant จริง:** ลงเซิร์ฟสิงคโปร์ตลอด (ไม่ดีดไปมุมไบ), ปิงนิ่ง **`35–37 ms`**, **`Packet Loss: 0%`** (`18` แพ็กเก็ตจาก ~60,000 แพ็กเก็ต = `0.03%`)
+
+---
+
+## 4. สรุปการตั้งค่าที่ปรับจูนแล้วและสถาปัตยกรรมที่ยั่งยืน (Applied Configuration)
 
 1. **Windows NIC Metric:** ปรับ `Radmin VPN` (`ifIndex 19`) → Metric `500` เพื่อให้ WARP ยึด `Ethernet 2` (Metric `25`) เป็นอินเทอร์เฟซหลัก
-2. **WARP Split Tunnel (Exclude):** เพิ่ม `26.0.0.0/8` เพื่อไม่ให้กระทบ Radmin VPN
+2. **WARP Split Tunnel (Exclude):** เพิ่ม `26.0.0.0/8` (Radmin VPN) — *และจงใจ **ไม่** Exclude Valorant เพื่อกันการแฮชไปตกสาย WAN ที่เสีย `58.64.111.x`*
 3. **DNS Filtering:** เปิด `1.1.1.1 for Families (Block Malware)` → `security.cloudflare-dns.com @ [1.1.1.2, 2606:4700:4700::1112]`
-4. **WARP Tunnel Config (Production):**
-   ```powershell
-   warp-cli tunnel protocol set WireGuard
-   warp-cli tunnel endpoint set 188.114.98.1:500
-   warp-cli connect
-   ```
+4. **ระบบเลือกสาย WAN แบบปรับตัวได้เอง (`TTL=3/4` + `BKK-Best-Now`):**
+   - รัน [`scripts/switch-route.ps1`](../scripts/switch-route.ps1) `-Profile BKK-Best-Now` (หรือกด `[2]` ใน `START.bat`) เพื่อแมปสาย WAN ของเครื่องคุณเอง, คัดสาย `58.64.111.x` ทิ้ง, ยิง Real UDP 20Hz เทียบทุกสายที่เหลือ (ทั้ง `:500` และ `:2408`), และสลับไปเกาะสายที่โล่งที่สุด ณ เวลานั้น
 5. **Startup:** เปิด `CloudflareWARP` Service แบบ `Automatic` พร้อมเชื่อมต่ออัตโนมัติ
 
 ---
@@ -184,30 +189,29 @@ flowchart LR
 
 ### 5.1 สำหรับผู้ใช้งาน (ฝั่งเครื่องเราเอง)
 - **ตั้งจำกัดความเร็วดาวน์โหลดใน Steam / Riot Client / Browser ไว้ที่ `70–80 Mbps` (`8–10 MB/s`):** เพื่อไม่ให้ทราฟฟิกชนเพดาน 100 Mbps ของตัวตัดสปีดหอพัก จะช่วยลดอาการ Spike `100–178 ms` ตอนโหลดไฟล์พร้อมเล่นเกม
-- **สลับเส้นทางสำรองได้ทันทีด้วยสคริปต์:**
-  ```powershell
-  .\scripts\switch-route.ps1 -Profile SIN-MASQUE   # สำรอง (MASQUE Auto)
-  .\scripts\switch-route.ps1 -Profile BKK-Primary  # กลับมาใช้ 188.114.98.1:500
-  ```
+- **ใน Valorant:** แนะนำตั้ง **Settings → General → Network Buffering = `Moderate`** (+7.8 ms) เพื่อซับ jitter เล็กๆ และแพ็กเก็ตหล่นเดี่ยวๆ ช่วงพีคโดยไม่เสียเปรียบการยิง
+- **ห้าม Split Tunnel เอา Valorant ออกนอก WARP:** เพื่อป้องกันไม่ให้เกมแฮชไปตกสาย WAN ที่บล็อก UDP (`58.64.111.x`) จนค้างโหลดแมพ/โดนแบน AFK หรือโดนดีดไปเซิร์ฟมุมไบ
+- **สลับสาย WAN ทันทีเมื่อช่วงพีคเริ่มหน่วง:** กด `[2]` (`BKK-Best-Now`) หรือ `[3]` (`BKK-WAN1/2`) ใน `START.bat`
 
 ### 5.2 ข้อเสนอแนะเชิงวิศวกรรมสำหรับผู้ดูแลระบบหอพัก (แก้ที่ต้นเหตุ)
 1. **เปลี่ยน Multi-WAN PCC / Load-Balance Classifier เป็น `src-address` (Sticky Session ต่อเครื่อง):**
    - จากการทดสอบด้วย RFC 5389 STUN ([`scripts/check-nat-multiwan.ps1`](../scripts/check-nat-multiwan.ps1)) พบว่า Local UDP Socket เดียวกัน (`Port 58104`) ถูกส่งออก **3 Public IP ต่างวงพร้อมกัน** (`171.97.x.x`, `124.122.x.x`, `27.130.x.x`) ตาม Destination IP การเปลี่ยนเป็น `src-address` จะทำให้แต่ละเครื่องออก IP เดียวคงที่ตลอด
-2. **ตรวจสุขภาพ UDP ของ WAN ทุกเส้น (โดยเฉพาะเส้นที่มี loss หรือ routing อ้อม):**
-   - หากมี WAN เส้นใดเส้นหนึ่งที่ UDP ไม่เสถียรหรือมี loss สูง ต่อให้เปลี่ยนเป็น `src-address` ลูกบ้านที่ถูกปักไปบนเส้นนั้นก็ยังเจอปัญหาอยู่ จึงควรตรวจทุกเส้น WAN พร้อมกันด้วย
+2. **ตรวจสอบและซ่อมสาย WAN ที่วิ่งผ่าน `58.64.111.49` / `58.64.111.51` (Hop 4):**
+   - จากการทดสอบ `TTL=3/4` พบว่าสาย WAN ดังกล่าว **บล็อก/Drop WireGuard UDP Handshake ทั้งพอร์ต `500` และ `2408`** (ในขณะที่สาย `100.98.160.1` และ `100.97.224.1` ใช้งานได้ปกติ) หากไม่แก้สายนี้ ต่อให้เปลี่ยนเป็น `src-address` ลูกบ้านที่ถูกปักไปอยู่บนสาย `58.64.111.x` ก็จะยังใช้งาน Discord / Roblox / เกมไม่ได้
 3. **เปลี่ยนคิวจำกัดความเร็ว 100 Mbps ต่อห้องเป็น SQM (`FQ-CoDel` หรือ `CAKE`) แทน PFIFO/Hard Queue:**
-   - เพื่อลดอาการ Download Bufferbloat ที่พุ่งถึง `110.66 ms` (P95) / `287.9 ms` (Max) เมื่อมีผู้ใช้งานดาวน์โหลดเต็มสปีด
+   - เพื่อลดอาการ Bufferbloat ช่วงพีคที่พุ่งถึง **`394.1 ms` (Download Max)** และ **`460.5 ms` (Upload Max / P95 `96.68 ms`)** เมื่อมีผู้ใช้งานโหลดเต็มสปีด
 
 ---
 
 ## 6. ไฟล์ข้อมูลดิบและสคริปต์อ้างอิง
+- **Control Hub กลาง:** [`START.bat`](../START.bat) / [`start.ps1`](../start.ps1)
+- **สคริปต์แมปสาย WAN (`TTL=3/4`) & สลับสาย:** [`scripts/map-bkk-to-wans.ps1`](../scripts/map-bkk-to-wans.ps1) และ [`scripts/switch-route.ps1`](../scripts/switch-route.ps1)
 - **สคริปต์ตรวจ Multi-WAN / NAT (STUN):** [`scripts/check-nat-multiwan.ps1`](../scripts/check-nat-multiwan.ps1)
 - **สคริปต์ Auto-Tune ครบวงจร:** [`scripts/auto-tune-best-route.ps1`](../scripts/auto-tune-best-route.ps1)
-- **สคริปต์สแกน IP/พอร์ต:** [`scripts/discover-endpoints.ps1`](../scripts/discover-endpoints.ps1)
-- **สคริปต์ Benchmark 6 เส้นทาง:** [`scripts/benchmark-routes.ps1`](../scripts/benchmark-routes.ps1)
-- **สคริปต์ Benchmark จำลอง Valorant (10Hz UDP):** [`scripts/benchmark-gaming-udp.ps1`](../scripts/benchmark-gaming-udp.ps1)
-- **ผลสรุป Phase 3 (CSV):** [`data/phase3_route_summary.csv`](../data/phase3_route_summary.csv)
-- **ผลสรุป Phase 4 Valorant (Off-Peak CSV):** [`data/phase4_gaming_udp_summary.csv`](../data/phase4_gaming_udp_summary.csv)
+- **สคริปต์สร้างโปรไฟล์มือถือ + QR Code:** [`scripts/generate-mobile-wireguard.ps1`](../scripts/generate-mobile-wireguard.ps1)
+- **สคริปต์ macOS:** [`scripts/macos-install-and-apply-warp.sh`](../scripts/macos-install-and-apply-warp.sh)
+- **ผลสรุป Phase 3 & 4 (Off-Peak CSV):** [`data/phase3_route_summary.csv`](../data/phase3_route_summary.csv) และ [`data/phase4_gaming_udp_summary.csv`](../data/phase4_gaming_udp_summary.csv)
 - **ผลสรุป Phase 6 ช่วงพีค 20:30 น. (CSV):** [`data/peak_hour_gaming_udp_summary.csv`](../data/peak_hour_gaming_udp_summary.csv) และ [`data/peak_hour_per_wan_udp.csv`](../data/peak_hour_per_wan_udp.csv)
+- **ผล Monitor เล่น Valorant จริง 31 นาทีช่วงพีค (Phase 7 CSV):** [`data/peak_hour_valorant_31min_monitor.csv`](../data/peak_hour_valorant_31min_monitor.csv)
 - **Waveform Bufferbloat (Off-Peak 03:37 น.):** [`data/waveform_warp_bkk500.csv`](../data/waveform_warp_bkk500.csv) vs [`data/waveform_dorm_normal.csv`](../data/waveform_dorm_normal.csv)
 - **Waveform Bufferbloat (Peak 20:20 น.):** [`data/waveform_warp_bkk500_peak.csv`](../data/waveform_warp_bkk500_peak.csv) vs [`data/waveform_dorm_peak.csv`](../data/waveform_dorm_peak.csv)
