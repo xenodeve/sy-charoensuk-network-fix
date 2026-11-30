@@ -13,12 +13,12 @@
 ## Quick Start (เปิด Hub กลาง — ง่ายที่สุด!)
 
 **ดับเบิลคลิกไฟล์ [`START.bat`](START.bat)** (หรือรัน `.\start.ps1` ใน PowerShell) เพื่อเปิดหน้าเมนูรวม **Control Hub** ที่เลือกใช้งานทุกฟีเจอร์ได้จากที่เดียว:
-- `[1]` ติดตั้ง & จูน Cloudflare WARP บน Windows (S.Y. Charoensuk)
-- `[2]` Auto-Tune สแกน + เทส UDP จริง + เลือกเส้นทางที่ดีที่สุดอัตโนมัติ (ใช้ได้กับทุกหอ/ทุก ISP)
-- `[3]` สร้างโปรไฟล์ WireGuard + **QR Code แบบ Offline** สำหรับ **Android / iPad / iPhone**
-- `[4]` สลับเส้นทางเร็ว (`BKK-Primary` / `BKK-Backup` / `SIN-MASQUE`)
-- `[5]` ตรวจ Multi-WAN / NAT & เทส UDP แยกทีละ WAN (STUN)
-- `[6–8]` รันสคริปต์สแกน 220 IP และ Benchmark ระดับละเอียด
+- `[1]` ติดตั้ง & จูน Cloudflare WARP บน Windows (First-Time Setup)
+- `[2]` **Quick-Pick Cleanest Dorm WAN Right Now (~50 วิ) [แนะนำใช้งานประจำวัน]:** สแกน `TTL=3/4` แยกสาย WAN ของหอพักสำหรับเครื่องคุณ (`BKK-WAN1` / `WAN2` / `WAN3`) → ยิง Real UDP เทสทุกสาย → **สลับไปสาย WAN ที่โล่งที่สุด ณ เวลานั้นให้อัตโนมัติ** (แก้ปัญหาคนในหอแย่งโหลดช่วงหัวค่ำ & รองรับเมื่อ DHCP เปลี่ยน LAN IP อัตโนมัติ)
+- `[3]` สลับสาย WAN แบบจงใจ (`BKK-WAN1` / `BKK-WAN2` / `BKK-WAN3` / `SIN-MASQUE`)
+- `[4]` รีแมปสาย WAN ใหม่ด้วย `TTL=3/4` (~15 วิ)
+- `[5]` สร้างโปรไฟล์ WireGuard + **QR Code แบบ Offline** สำหรับ **Android / iPad / iPhone**
+- `[6–9]` Auto-Tune เต็มรูปแบบ (~7 นาที), ตรวจ Multi-WAN STUN, และ Benchmark ระดับละเอียด
 
 ---
 
@@ -63,7 +63,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\auto-tune-best-ro
 | [`scripts/auto-tune-best-route.ps1`](scripts/auto-tune-best-route.ps1) | **สคริปต์ Auto-Tune ครบวงจร:** สแกน IP → คัดกรองพอร์ต → เทส Real UDP 10Hz + เช็ก log `NetworkDegraded` → **เลือกและตั้งค่าเส้นทางที่ดีที่สุดให้อัตโนมัติ** (ใช้ได้กับทุกหอ/ทุก ISP) |
 | [`scripts/check-nat-multiwan.ps1`](scripts/check-nat-multiwan.ps1) | ตรวจจับ **Multi-WAN `both-addresses` / Symmetric NAT** ด้วย RFC 5389 STUN จาก Local UDP Socket เดียวกัน (ใช้เวลา 3 วินาที) |
 | [`scripts/discover-endpoints.ps1`](scripts/discover-endpoints.ps1) | สแกน 220 IP Cloudflare (Phase 1) + เทส Baseline Ping 3 นาที (`-RunBaseline`) + คัดกรอง Handshake/Port (Phase 2) |
-| [`scripts/switch-route.ps1`](scripts/switch-route.ps1) | สลับเส้นทางเร็วระหว่าง `BKK-Primary` (`188.114.98.1:500`), `BKK-Backup` (`188.114.99.200:2408`) และ `SIN-MASQUE` (ค่าเริ่มต้นที่เสถียร) |
+| [`scripts/map-bkk-to-wans.ps1`](scripts/map-bkk-to-wans.ps1) | **สแกน `TTL=3/4` (~15 วิ):** จับคู่ IP `188.114.96–99.x` เข้ากับสาย WAN จริงของหอพัก (`BKK-WAN1`, `BKK-WAN2`, `BKK-WAN3`) เฉพาะ LAN IP ของเครื่องนั้น บันทึกลง `results/wan-profiles.json` |
+| [`scripts/switch-route.ps1`](scripts/switch-route.ps1) | **สวิตช์เลือกสาย WAN แบบจงใจ:** รองรับ `-Profile BKK-Best-Now` (เทสทุกสาย WAN แล้วเลือกสายที่โล่งสุดใน ~50 วิ), `BKK-WAN1/2/3`, `BKK-Primary`, `BKK-Backup`, และ `SIN-MASQUE` |
 | [`scripts/benchmark-routes.ps1`](scripts/benchmark-routes.ps1) | ทดสอบ 6 เส้นทาง (เส้นทางละ 3 นาที) + เช็ก `NetworkDegraded` ใน Log + จัดอันดับและเลือกตัวที่ชนะอัตโนมัติ |
 | [`scripts/benchmark-gaming-udp.ps1`](scripts/benchmark-gaming-udp.ps1) | จำลองแพ็กเก็ตเกมจริง (Valorant / Discord Voice) ด้วย **Real UDP STUN 10Hz** (1,200 แพ็กเก็ต/เส้นทาง) เพื่อวัด P99, Jitter และ Spike |
 
