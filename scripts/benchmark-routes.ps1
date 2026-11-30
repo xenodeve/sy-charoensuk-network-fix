@@ -151,7 +151,7 @@ foreach ($r in $routes) {
     $deg = Parse-ServiceLogDegraded -StartUtc $winStartUtc -EndUtc $winEndUtc
 
     $loss1111 = [math]::Round((($sent1111 - $recv1111) / $sent1111) * 100, 2)
-    $sorted1 = $rtts1111 | Sort-Object
+    $sorted1 = @($rtts1111 | Sort-Object)
     $avg1 = if ($sorted1.Count -gt 0) { [math]::Round(($sorted1 | Measure-Object -Average).Average, 1) } else { 999 }
     $p95_1 = if ($sorted1.Count -gt 0) { $sorted1[[math]::Floor(($sorted1.Count - 1) * 0.95)] } else { 999 }
     $max1 = if ($sorted1.Count -gt 0) { $sorted1[-1] } else { 999 }
@@ -162,7 +162,7 @@ foreach ($r in $routes) {
     }
 
     $loss8888 = [math]::Round((($sent8888 - $recv8888) / $sent8888) * 100, 2)
-    $sorted2 = $rtts8888 | Sort-Object
+    $sorted2 = @($rtts8888 | Sort-Object)
     $avg2 = if ($sorted2.Count -gt 0) { [math]::Round(($sorted2 | Measure-Object -Average).Average, 1) } else { 999 }
     $p95_2 = if ($sorted2.Count -gt 0) { $sorted2[[math]::Floor(($sorted2.Count - 1) * 0.95)] } else { 999 }
     $avgEstLat = if ($estLatList.Count -gt 0) { [math]::Round(($estLatList | Measure-Object -Average).Average, 1) } else { -1 }

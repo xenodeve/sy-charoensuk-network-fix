@@ -21,9 +21,11 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$warpExe = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
+Import-Module (Join-Path $PSScriptRoot "lib\WarpCommon.psm1") -Force
+$warpExe = Get-WarpCliPath
 $switchScript = Join-Path $PSScriptRoot "switch-route.ps1"
 $schedScript  = Join-Path $PSScriptRoot "install-auto-scheduler.ps1"
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 Write-Host "=== S.Y. Charoensuk Network Fix — Cloudflare WARP Installer & Adaptive Tuner ===" -ForegroundColor Cyan
 
@@ -88,20 +90,20 @@ if (-not $SkipMalwareDns) {
     Write-Host "[4/6] Skipping DNS Families change." -ForegroundColor DarkGray
 }
 
+# Ensure CloudflareWARP Windows service starts automatically (when elevated)
+if ($isAdmin) {
+    Set-Service -Name "CloudflareWARP" -StartupType Automatic -ErrorAction SilentlyContinue
+}
+
 # 5. Select & Apply Optimal BKK Endpoint (Adaptive BKK-Best-Now by default)
+$routeOk = $false
 if ([string]::IsNullOrWhiteSpace($Endpoint)) {
     Write-Host "[5/6] Running BKK-Best-Now to auto-map YOUR dorm WANs and pick the cleanest route right now..." -ForegroundColor Cyan
     & $switchScript -Profile "BKK-Best-Now"
+    $routeOk = ($LASTEXITCODE -eq 0)
 } else {
     Write-Host "[5/6] Configuring WireGuard + Fixed Endpoint $Endpoint..." -ForegroundColor Cyan
-    & $warpExe disconnect | Out-Null
-    Start-Sleep -Seconds 1
-    & $warpExe tunnel protocol set WireGuard | Out-Null
-    Start-Sleep -Seconds 2
-    & $warpExe tunnel endpoint set $Endpoint | Out-Null
-    Start-Sleep -Seconds 1
-    & $warpExe connect | Out-Null
-    Start-Sleep -Seconds 8
+    $routeOk = Invoke-WarpConnect -Proto "WireGuard" -Endpoint $Endpoint -SettleSeconds 8
     & $warpExe status
     curl.exe -s --max-time 6 https://1.1.1.1/cdn-cgi/trace | Select-String "ip=|loc=|colo=|warp="
 }
@@ -116,4 +118,10 @@ if ($InstallScheduler) {
 }
 
 Write-Host ""
-Write-Host "Done! Your Cloudflare WARP BKK tunnel is configured." -ForegroundColor Green
+if ($routeOk) {
+    Write-Host "Done! Your Cloudflare WARP BKK tunnel is connected." -ForegroundColor Green
+    exit 0
+} else {
+    Write-Warning "WARP setup finished, but tunnel connection could not be verified. Run START.bat -> [2] or [11] to check."
+    exit 1
+}

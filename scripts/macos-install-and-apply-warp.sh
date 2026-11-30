@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# S.Y. Charoensuk Network Fix â€” macOS Cloudflare WARP Installer & Tuner
+# S.Y. Charoensuk Network Fix - macOS Cloudflare WARP Installer & Tuner
 # Installs Cloudflare WARP (via Homebrew if needed), enables Block Malware DNS,
-# configures WireGuard + Bangkok (BKK) UDP Port 500 (188.114.98.1:500),
-# connects, and verifies warp=on & colo=BKK.
+# configures WireGuard + Bangkok (BKK) endpoint, connects, and verifies status.
 #
 # Usage:
 #   chmod +x ./scripts/macos-install-and-apply-warp.sh
@@ -17,7 +16,7 @@ set -euo pipefail
 PROFILE="${1:-BKK-Primary}"
 WARP_CLI="warp-cli"
 
-echo "=== S.Y. Charoensuk Network Fix â€” macOS Cloudflare WARP Tuner ($PROFILE) ==="
+echo "=== S.Y. Charoensuk Network Fix - macOS Cloudflare WARP Tuner ($PROFILE) ==="
 
 # 1. Check / Install Cloudflare WARP
 if ! command -v "$WARP_CLI" >/dev/null 2>&1; then
@@ -86,12 +85,21 @@ sleep 8
 
 # 5. Verify
 echo "[5/5] Verifying connection..."
-"$WARP_CLI" status
+STATUS_OUT="$("$WARP_CLI" status 2>&1 || true)"
+echo "$STATUS_OUT"
 "$WARP_CLI" tunnel stats | grep -E "Endpoints:|Estimated latency:|Estimated loss:" || true
 curl -s --max-time 6 https://1.1.1.1/cdn-cgi/trace | grep -E "ip=|loc=|colo=|warp=" || true
 
-echo ""
-echo "=== Quick Ping Test to 1.1.1.1 ==="
-ping -c 4 1.1.1.1 | tail -n 3 || true
-echo ""
-echo "Done!"
+if echo "$STATUS_OUT" | grep -q "Status update: Connected"; then
+    echo ""
+    echo "=== Quick Ping Test to 1.1.1.1 ==="
+    ping -c 4 1.1.1.1 | tail -n 3 || true
+    echo ""
+    echo "Done! Connected via $PROFILE."
+else
+    echo ""
+    echo "WARNING: WARP did not reach Connected state on $PROFILE."
+    echo "Tip: On Multi-WAN dorms, your Mac's LAN IP may hash this endpoint onto a blocked WAN."
+    echo "     Try: ./scripts/macos-install-and-apply-warp.sh BKK-Backup"
+    exit 1
+fi

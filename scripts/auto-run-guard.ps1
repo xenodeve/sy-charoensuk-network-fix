@@ -3,20 +3,19 @@
     Safe Guarded Wrapper for Automated BKK-Best-Now Execution (Task Scheduler Target)
 .DESCRIPTION
     Protects against:
-      1. Infinite loops caused by CloudflareWARP virtual adapter firing NetworkProfile Event 10000
-         (uses a lock file + 10-minute cooldown + ignores virtual adapter events).
-      2. Interrupting active gameplay (checks common FPS/game processes).
-      3. Dropping active Discord / Zoom / Teams voice calls (checks Windows Microphone active state
-         in CapabilityAccessManager\ConsentStore\microphone\NonPackaged where LastUsedTimeStop == 0,
-         avoiding Chromium/Electron idle QUIC UDP false positives).
+      1. Boot/Logon TOCTOU races between OnLogon and OnNetworkChange tasks using a named OS Mutex
+         acquired AFTER trigger stabilization sleeps (and checking cooldown inside the mutex).
+      2. Infinite loops caused by CloudflareWARP virtual adapter firing NetworkProfile Event 10000
+         (scans recent events + 10-minute cooldown stamped before reconnect).
+      3. Interrupting active gameplay (checks common FPS/game processes).
+      4. Dropping active voice calls (checks BOTH Packaged/MSIX apps like New Teams AND
+         NonPackaged desktop apps like Discord/Zoom/browsers in Windows Microphone ConsentStore
+         where LastUsedTimeStop == 0).
     Exit Codes:
-      0 = Ran BKK-Best-Now successfully
-      2 = Skipped because user is busy (active game or active voice call)
-      3 = Skipped due to lock, cooldown, or virtual adapter Event 10000
-.EXAMPLE
-    .\scripts\auto-run-guard.ps1 -Trigger Logon
-    .\scripts\auto-run-guard.ps1 -Trigger NetworkChange
-    .\scripts\auto-run-guard.ps1 -Trigger Manual -Force
+      0 = Ran BKK-Best-Now successfully and verified Connected
+      1 = BKK-Best-Now failed to leave WARP Connected
+      2 = Skipped because user is busy (active game or active microphone/voice call)
+      3 = Skipped due to mutex contention, cooldown, or virtual adapter Event 10000
 #>
 
 param(
@@ -31,7 +30,6 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $resultsDir = Join-Path $repoRoot "results"
 New-Item -ItemType Directory -Force -Path $resultsDir | Out-Null
 
-$lockFile = Join-Path $resultsDir "bkk-best-now.lock"
 $stampFile = Join-Path $resultsDir "last-autotune.txt"
 $logFile = Join-Path $resultsDir "auto-scheduler.log"
 $switchScript = Join-Path $PSScriptRoot "switch-route.ps1"
@@ -50,59 +48,47 @@ function Test-BusyUserActivity {
         "Overwatch", "League of Legends", "dota2", "FortniteClient-Win64-Shipping",
         "TslGame", "RainbowSix", "bf2042", "cod"
     )
-    $runningGames = Get-Process -Name $gameProcs -ErrorAction SilentlyContinue
-    if ($runningGames) {
+    $runningGames = @(Get-Process -Name $gameProcs -ErrorAction SilentlyContinue)
+    if ($runningGames.Count -gt 0) {
         return "Active game detected: $(($runningGames | Select-Object -ExpandProperty ProcessName -Unique) -join ', ')"
     }
 
-    # 2. Check active voice call via Windows Microphone ConsentStore (LastUsedTimeStop == 0 means mic is actively open)
-    $micReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
-    if (Test-Path $micReg) {
-        $activeVoice = Get-ChildItem $micReg -ErrorAction SilentlyContinue |
-            Where-Object { $_.PSChildName -match "Discord|Zoom|Teams" } |
+    # 2. Check ANY active microphone usage across BOTH Packaged (New Teams MSIX, etc.)
+    #    and NonPackaged (Discord, Zoom, Chrome/Edge browser calls, etc.)
+    $micRoots = @(
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
+    )
+    foreach ($root in $micRoots) {
+        if (-not (Test-Path $root)) { continue }
+        $activeMic = Get-ChildItem $root -ErrorAction SilentlyContinue |
+            Where-Object { $_.PSChildName -ne "NonPackaged" } |
             ForEach-Object {
                 $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
                 if ($p -and $p.LastUsedTimeStart -gt 0 -and $p.LastUsedTimeStop -eq 0) {
                     $_.PSChildName
                 }
             } | Select-Object -First 1
-        if ($activeVoice) {
-            return "Active voice call detected (Microphone open by $activeVoice)"
+        if ($activeMic) {
+            return "Active microphone/voice session detected ($activeMic)"
         }
     }
 
     return $null
 }
 
-# 1. Prevent concurrent overlapping runs (stale lock > 5 min is auto-cleared)
-if (Test-Path $lockFile) {
-    $lockAgeMin = ((Get-Date) - (Get-Item $lockFile).LastWriteTime).TotalMinutes
-    if ($lockAgeMin -lt 5) {
-        Write-GuardLog "SKIP: Another auto-tune instance is already running (lock age $([math]::Round($lockAgeMin,1))m)."
-        exit 3
-    }
-    Remove-Item $lockFile -Force -ErrorAction SilentlyContinue
-}
-
-# 2. Enforce cooldown to prevent Event 10000 / CloudflareWARP virtual NIC loops
-if (-not $Force -and (Test-Path $stampFile)) {
-    try {
-        $lastRun = [datetime]::Parse((Get-Content $stampFile -Raw).Trim())
-        $elapsed = ((Get-Date) - $lastRun).TotalMinutes
-        if ($elapsed -lt $CooldownMinutes) {
-            Write-GuardLog "SKIP: Cooldown active ($([math]::Round($elapsed,1))m < ${CooldownMinutes}m)."
-            exit 3
-        }
-    } catch {}
-}
-
-# 3. On NetworkChange (Event 10000), ignore events fired by CloudflareWARP or Radmin virtual adapters
+# 1. Perform trigger stabilization sleep FIRST (before acquiring mutex to prevent TOCTOU race!)
 if ($Trigger -eq "NetworkChange" -and -not $Force) {
+    # Inspect last 5 Event 10000 records; skip only if none are from a physical network
     try {
-        $ev = Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-NetworkProfile/Operational"; Id = 10000 } -MaxEvents 1 -ErrorAction SilentlyContinue
-        if ($ev -and ($ev.Message -match "CloudflareWARP|WARP|Radmin|Loopback|vEthernet")) {
-            Write-GuardLog "SKIP: Event 10000 originated from virtual adapter ($($ev.Message.Split("`n")[0].Trim()))."
-            exit 3
+        $recentEvs = @(Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-NetworkProfile/Operational"; Id = 10000 } -MaxEvents 5 -ErrorAction SilentlyContinue |
+            Where-Object { $_.TimeCreated -gt (Get-Date).AddSeconds(-15) })
+        if ($recentEvs.Count -gt 0) {
+            $nonVirtual = @($recentEvs | Where-Object { $_.Message -notmatch "CloudflareWARP|WARP|Radmin|Loopback|vEthernet" })
+            if ($nonVirtual.Count -eq 0) {
+                Write-GuardLog "SKIP: Recent Event 10000s originated only from virtual adapters."
+                exit 3
+            }
         }
     } catch {}
     Start-Sleep -Seconds 10
@@ -110,26 +96,56 @@ if ($Trigger -eq "NetworkChange" -and -not $Force) {
     Start-Sleep -Seconds 20
 }
 
-# 4. Never disconnect while gaming or in an active voice call
-if (-not $Force) {
-    $busyReason = Test-BusyUserActivity
-    if ($busyReason) {
-        Write-GuardLog "SKIP (BUSY): $busyReason — refusing to disconnect tunnel."
-        exit 2
-    }
-}
-
-# 5. Acquire lock, run BKK-Best-Now, record cooldown stamp
+# 2. Acquire OS-level Named Mutex (atomic — eliminates cross-task race & stale lockfiles!)
+$mutex = New-Object System.Threading.Mutex($false, "Local\SYCharoensuk_WARP_AutoTune")
+$acquired = $false
 try {
-    Set-Content -Path $lockFile -Value "$PID" -Encoding UTF8
-    # Stamp BEFORE switching so WARP's own Event 10000 during reconnect is immediately blocked by cooldown
-    (Get-Date).ToString("o") | Set-Content -Path $stampFile -Encoding UTF8
+    try {
+        $acquired = $mutex.WaitOne(0, $false)
+    } catch [System.Threading.AbandonedMutexException] {
+        $acquired = $true
+    }
+    if (-not $acquired) {
+        Write-GuardLog "SKIP: Another auto-tune instance holds the mutex."
+        exit 3
+    }
 
-    Write-GuardLog "START: Running BKK-Best-Now..."
-    & $switchScript -Profile "BKK-Best-Now"
+    # 3. Check cooldown INSIDE the mutex
+    if (-not $Force -and (Test-Path $stampFile)) {
+        try {
+            $lastRun = [datetime]::Parse((Get-Content $stampFile -Raw).Trim())
+            $elapsed = ((Get-Date) - $lastRun).TotalMinutes
+            if ($elapsed -lt $CooldownMinutes) {
+                Write-GuardLog "SKIP: Cooldown active ($([math]::Round($elapsed,1))m < ${CooldownMinutes}m)."
+                exit 3
+            }
+        } catch {}
+    }
+
+    # 4. Never disconnect while gaming or in an active voice call
+    if (-not $Force) {
+        $busyReason = Test-BusyUserActivity
+        if ($busyReason) {
+            Write-GuardLog "SKIP (BUSY): $busyReason — refusing to disconnect tunnel."
+            exit 2
+        }
+    }
+
+    # 5. Stamp cooldown BEFORE switching so WARP's own reconnect Event 10000 is blocked
     (Get-Date).ToString("o") | Set-Content -Path $stampFile -Encoding UTF8
-    Write-GuardLog "DONE: BKK-Best-Now finished."
-    exit 0
+    Write-GuardLog "START: Running BKK-Best-Now..."
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $switchScript -Profile "BKK-Best-Now"
+    $switchCode = $LASTEXITCODE
+
+    if ($switchCode -eq 0) {
+        (Get-Date).ToString("o") | Set-Content -Path $stampFile -Encoding UTF8
+        Write-GuardLog "DONE: BKK-Best-Now succeeded (exit 0)."
+        exit 0
+    } else {
+        Write-GuardLog "ERROR: BKK-Best-Now exited with code $switchCode."
+        exit 1
+    }
 } finally {
-    Remove-Item $lockFile -Force -ErrorAction SilentlyContinue
+    if ($acquired) { try { $mutex.ReleaseMutex() } catch {} }
+    $mutex.Dispose()
 }

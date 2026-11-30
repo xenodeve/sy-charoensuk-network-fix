@@ -11,8 +11,9 @@
 $ErrorActionPreference = "Continue"
 $repoRoot = $PSScriptRoot
 $scriptsDir = Join-Path $repoRoot "scripts"
+Import-Module (Join-Path $scriptsDir "lib\WarpCommon.psm1") -Force
 $wanJson = Join-Path $repoRoot "results\wan-profiles.json"
-$warpExe = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
+$warpExe = Get-WarpCliPath
 
 function Show-Banner {
     Clear-Host
@@ -135,7 +136,7 @@ while ($true) {
             $outFolder = Join-Path $repoRoot "results\mobile-profiles"
             if (Test-Path $outFolder) {
                 $openExp = Read-Host "Open output folder with QR codes now? (Y/n)"
-                if ($openExp -ne "n" -and $openExp -ne "N") { Start-Process explorer.exe $outFolder }
+                if ($openExp -ne "n" -and $openExp -ne "N") { Start-Process -FilePath $outFolder }
             }
             Pause-Return
         }

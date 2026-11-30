@@ -84,8 +84,9 @@ Write-Host "Top 15 Lowest-Latency IPs:" -ForegroundColor Green
 $sweep | Select-Object -First 15 | Format-Table -AutoSize
 
 if ($RunBaseline) {
-    $gw = (Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
-    $topBkk = $sweep | Where-Object { $_.LossPct -eq 0 } | Group-Object Subnet | ForEach-Object { $_.Group | Sort-Object AvgMs | Select-Object -First 1 } | Select-Object -First 3 | ForEach-Object { $_.IP }
+    Import-Module (Join-Path $PSScriptRoot "lib\WarpCommon.psm1") -Force
+    $gw = Get-PhysicalGatewayIp
+    $topBkk = @($sweep | Where-Object { $_.LossPct -eq 0 } | Group-Object Subnet | ForEach-Object { $_.Group | Sort-Object AvgMs | Select-Object -First 1 } | Select-Object -First 3 | ForEach-Object { $_.IP })
     $targets = @($gw, "1.1.1.1") + $topBkk + @("162.159.198.2", "162.159.192.1") | Where-Object { $_ } | Select-Object -Unique
     Write-Host "=== RUNNING ${BaselineSec}s BASELINE PING ON: $($targets -join ', ') ===" -ForegroundColor Cyan
     $rows = [System.Collections.ArrayList]::new()
@@ -109,10 +110,10 @@ if ($RunBaseline) {
     $baseCsv = Join-Path $resultsDir "phase1_baseline_$tsStamp.csv"
     $rows | Export-Csv -Path $baseCsv -NoTypeInformation
     $baseSummary = foreach ($ip in $targets) {
-        $r = $rows | Where-Object { $_.Target -eq $ip }
-        $okR = $r | Where-Object { $_.Success }
-        $loss = [math]::Round((($r.Count - $okR.Count) / $r.Count) * 100, 2)
-        $rtts = $okR | ForEach-Object { $_.RttMs } | Sort-Object
+        $r = @($rows | Where-Object { $_.Target -eq $ip })
+        $okR = @($r | Where-Object { $_.Success })
+        $loss = if ($r.Count -gt 0) { [math]::Round((($r.Count - $okR.Count) / $r.Count) * 100, 2) } else { 100 }
+        $rtts = @($okR | ForEach-Object { $_.RttMs } | Sort-Object)
         $avg = if ($rtts.Count -gt 0) { [math]::Round(($rtts | Measure-Object -Average).Average, 1) } else { -1 }
         [PSCustomObject]@{ Target = $ip; Sent = $r.Count; Lost = ($r.Count - $okR.Count); LossPct = "$loss%"; AvgMs = $avg }
     }
@@ -120,7 +121,7 @@ if ($RunBaseline) {
 }
 
 Write-Host "=== PHASE 2: HANDSHAKE & PORT SCREENING ===" -ForegroundColor Cyan
-$best188 = $sweep | Where-Object { $_.IP -like "188.114.*" -and $_.LossPct -eq 0 } | Group-Object Subnet | ForEach-Object { $_.Group | Sort-Object AvgMs | Select-Object -First 1 } | ForEach-Object { $_.IP }
+$best188 = @($sweep | Where-Object { $_.IP -like "188.114.*" -and $_.LossPct -eq 0 } | Group-Object Subnet | ForEach-Object { $_.Group | Sort-Object AvgMs | Select-Object -First 1 } | ForEach-Object { $_.IP })
 
 $candidates = @(
     @{ Proto = "MASQUE";    Endpoint = "AUTO" },

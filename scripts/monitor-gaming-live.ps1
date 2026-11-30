@@ -1,32 +1,34 @@
 <#
 .SYNOPSIS
-    Zero-Impact Live Gaming Monitor (Gateway + WARP 1.1.1.1 + warp-cli stats)
+    Zero-Impact Live Gaming Monitor (Physical Gateway + WARP 1.1.1.1 + warp-cli stats)
 .DESCRIPTION
-    Passively monitors your LAN gateway, WARP tunnel latency to 1.1.1.1 (every 2s),
-    and warp-cli health / Estimated Loss (every 6s) using < 1 Kbps bandwidth so it does
-    not affect Valorant or other FPS games. Logs second-by-second telemetry to ./results/.
-    Press Ctrl+C to stop and print a full session summary.
+    Passively monitors your physical LAN gateway (filtering out WARP's 0.0.0.0 virtual route),
+    WARP tunnel latency to 1.1.1.1 (every 2s), and warp-cli health / Estimated Loss (every 6s)
+    using < 1 Kbps bandwidth so it does not affect Valorant or other FPS games.
+    Logs second-by-second telemetry to ./results/ and prints a full session summary on Ctrl+C.
 #>
 
 $ErrorActionPreference = "Continue"
-$w = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
+Import-Module (Join-Path $PSScriptRoot "lib\WarpCommon.psm1") -Force
+
+$warpExe = Get-WarpCliPath
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $resultsDir = Join-Path $repoRoot "results"
 New-Item -ItemType Directory -Force -Path $resultsDir | Out-Null
 
-$gw = (Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
-if (-not $gw) { $gw = "192.168.0.1" }
-
+$gw = Get-PhysicalGatewayIp
 $tsStamp = (Get-Date).ToString("yyyyMMdd_HHmmss")
 $csvPath = Join-Path $resultsDir "live_gaming_monitor_$tsStamp.csv"
 "Timestamp,GwMs,Cf1111Ms,Health,Endpoint,EstLatMs,EstLossPct,Alert" | Set-Content -Path $csvPath -Encoding UTF8
 
 Write-Host "=== ZERO-IMPACT LIVE GAMING MONITOR STARTED ($((Get-Date).ToString('HH:mm:ss'))) ===" -ForegroundColor Cyan
-Write-Host "Gateway: $gw | Log CSV: $csvPath"
-Write-Host "Press Ctrl+C to stop." -ForegroundColor DarkGray
+Write-Host "Physical Gateway: $gw | Log CSV: $csvPath"
+Write-Host "Press Ctrl+C to stop and print full session summary." -ForegroundColor DarkGray
 
 $tick = 0
 $curHealth = "healthy"; $curEp = ""; $curEstLat = ""; $curEstLoss = ""
+$gwDrops = 0; $cfDrops = 0; $unstableCount = 0
+$cfRtts = [System.Collections.ArrayList]::new()
 
 try {
     while ($true) {
@@ -44,14 +46,18 @@ try {
         $cfMs = -1; try { if ($t2.Result.Status -eq "Success") { $cfMs = [int]$t2.Result.RoundtripTime } } catch {}
         $p1.Dispose(); $p2.Dispose()
 
-        if ($tick % 3 -eq 1 -and (Test-Path $w)) {
-            $st = (& $w status 2>$null) -join " | "
+        if ($gwMs -lt 0) { $gwDrops++ }
+        if ($cfMs -lt 0) { $cfDrops++ } else { [void]$cfRtts.Add([double]$cfMs) }
+
+        if ($tick % 3 -eq 1 -and (Test-Path $warpExe)) {
+            $st = (& $warpExe status 2>$null) -join " | "
             $curHealth = if ($st -match "Network:\s*(\w+)") { $Matches[1] } else { "unknown" }
-            $tsOut = (& $w tunnel stats 2>$null) -join "`n"
+            $tsOut = (& $warpExe tunnel stats 2>$null) -join "`n"
             if ($tsOut -match "Endpoints:\s*([^,\r\n]+)") { $curEp = $Matches[1].Trim() }
             if ($tsOut -match "Estimated latency:\s*(\d+)ms") { $curEstLat = $Matches[1] }
             if ($tsOut -match "Estimated loss:\s*([0-9\.]+)%") { $curEstLoss = $Matches[1] }
         }
+        if ($curHealth -ne "healthy") { $unstableCount++ }
 
         $alerts = @()
         if ($gwMs -lt 0) { $alerts += "GW_DROP" } elseif ($gwMs -ge 20) { $alerts += "GW_SPIKE(${gwMs}ms)" }
@@ -67,10 +73,17 @@ try {
         }
 
         $sw.Stop()
-        $sl = [math]::Max(0, 2000 - $sw.ElapsedMilliseconds)
-        if ($sl -gt 0) { Start-Sleep -Milliseconds $sl }
+        $sleepMs = [math]::Max(0, 2000 - $sw.ElapsedMilliseconds)
+        if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
     }
 } finally {
+    $lat = Get-LatencySummary -Samples ([double[]]$cfRtts.ToArray())
+    $healthyPct = if ($tick -gt 0) { [math]::Round((($tick - $unstableCount) / $tick) * 100, 1) } else { 0 }
     Write-Host ""
-    Write-Host "Monitor stopped. Full log saved to: $csvPath" -ForegroundColor Green
+    Write-Host "=== SESSION SUMMARY ($tick samples, ~$([math]::Round($tick * 2 / 60, 1)) min) ===" -ForegroundColor Green
+    Write-Host "  Gateway ($gw) Drops : $gwDrops / $tick"
+    Write-Host "  WARP 1.1.1.1 Drops  : $cfDrops / $tick"
+    Write-Host "  WARP 1.1.1.1 RTT    : Avg=$($lat.Avg)ms | P95=$($lat.P95)ms | P99=$($lat.P99)ms | Max=$($lat.Max)ms"
+    Write-Host "  Healthy Samples     : $($tick - $unstableCount) / $tick ($healthyPct%)"
+    Write-Host "  Full Log CSV        : $csvPath"
 }

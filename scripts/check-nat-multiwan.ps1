@@ -89,9 +89,9 @@ foreach ($s in $stunList) {
 $udp.Close()
 $discovered | Format-Table -AutoSize
 
-$valid = $discovered | Where-Object { $_.MappedPort -gt 0 }
-$wanGroups = $valid | Group-Object MappedIP
-$uniquePorts = ($valid | Select-Object -ExpandProperty MappedPort -Unique).Count
+$valid = @($discovered | Where-Object { $_.MappedPort -gt 0 })
+$wanGroups = @($valid | Group-Object MappedIP)
+$uniquePorts = @($valid | Select-Object -ExpandProperty MappedPort -Unique).Count
 
 Write-Host "=== [2/3] Discovered WAN Public IPs from Same UDP Socket ($localPort) ===" -ForegroundColor Green
 $wanGroups | Select-Object Name, Count | Format-Table -AutoSize
@@ -120,7 +120,8 @@ $wanHealth = foreach ($g in $wanGroups) {
     }
     $u.Close()
     $avg = if ($rtts.Count -gt 0) { [math]::Round(($rtts | Measure-Object -Average).Average, 1) } else { -1 }
-    $max = if ($rtts.Count -gt 0) { ($rtts | Sort-Object)[-1] } else { -1 }
+    $rSorted = @($rtts | Sort-Object)
+    $max = if ($rSorted.Count -gt 0) { $rSorted[-1] } else { -1 }
     [PSCustomObject]@{ WanPublicIP = $g.Name; TestTarget = "$($sample.Host) ($($sample.Dst))"; Sent = 50; Lost = $lost; LossPct = "$([math]::Round(($lost / 50) * 100, 1))%"; AvgMs = $avg; MaxMs = $max }
 }
 $wanHealth | Format-Table -AutoSize

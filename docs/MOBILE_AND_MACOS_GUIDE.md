@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\generate-mobile-w
 ```
 *(หรือระบุชื่ออุปกรณ์เองได้ เช่น `-Devices android,ipad,iphone`)*
 
-สคริปต์จะดาวน์โหลด `wgcf` อัตโนมัติ, สร้างคีย์แยกให้แต่ละเครื่อง, ตั้งค่า `Endpoint = 188.114.98.1:500`, `DNS = 1.1.1.2, 1.0.0.2`, `MTU = 1280` และสร้างรูป QR Code แบบ Offline (หากมี Python) บันทึกไว้ในโฟลเดอร์:
+สคริปต์จะดาวน์โหลด `wgcf` อัตโนมัติ, สร้างคีย์แยกให้แต่ละเครื่อง, ตั้งค่า `Endpoint = 188.114.98.1:500`, `DNS = 1.1.1.2, 1.0.0.2`, `MTU = 1280` และสร้างรูป QR Code บนเครื่องของคุณเอง (หากมี Python จะติดตั้งไลบรารี `segno` ผ่าน `pip` อัตโนมัติในครั้งแรก โดยไม่มีการส่ง `PrivateKey` ออกไปยังเว็บสร้าง QR ภายนอก) บันทึกไว้ในโฟลเดอร์:
 - `results\mobile-profiles\warp-bkk-android.conf` + `qr-android.png`
 - `results\mobile-profiles\warp-bkk-ipad.conf` + `qr-ipad.png`
 

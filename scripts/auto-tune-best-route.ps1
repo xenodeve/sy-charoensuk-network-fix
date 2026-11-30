@@ -3,12 +3,13 @@
     End-to-End Automatic Cloudflare WARP Route Discovery, Gaming UDP Benchmark & Auto-Tuner
 .DESCRIPTION
     Works on ANY dorm or ISP network (no hardcoded IPs required!):
-      1. Sweeps 220 Cloudflare WARP IPs to discover the fastest local low-latency endpoints for YOUR ISP.
-      2. Screens handshake viability across MASQUE AUTO + top discovered WireGuard endpoints (ports 500, 2408, 3476).
+      1. Sweeps 60 Cloudflare WARP IPs across 5 WireGuard subnets (188.114.96-99.0/24 & 162.159.192.0/24)
+         to discover the fastest local low-latency endpoints for YOUR ISP.
+      2. Screens handshake viability across MASQUE AUTO + top discovered WireGuard endpoints (ports 500, 2408).
       3. Benchmarks the top surviving routes (MASQUE AUTO control + top 3 WireGuard candidates) using
          real-time 10Hz UDP STUN probes (simulating Valorant / Discord Voice) + cfwarp_service_log.txt NetworkDegraded tracking.
       4. Ranks strictly by stability (0 Degraded, 0 Unstable, 0 Spikes >120ms, 0% UDP Loss) then lowest P99/Avg latency.
-      5. Automatically applies the winning route, verifies Connected / healthy / warp=on, and saves CSV reports to ./results/.
+      5. Automatically applies the winning route (or rolls back to MASQUE AUTO on failure), verifies Connected / healthy / warp=on, and saves CSV reports to ./results/.
 .EXAMPLE
     .\scripts\auto-tune-best-route.ps1
     .\scripts\auto-tune-best-route.ps1 -BenchmarkSec 120
@@ -94,16 +95,13 @@ function Parse-ServiceLogDegraded {
 # ==============================================================================
 # STEP 1: DISCOVER LOWEST-LATENCY CLOUDFLARE IPS ON THIS NETWORK
 # ==============================================================================
-Write-Host "=== [STEP 1/4] Discovering lowest-latency Cloudflare WARP IPs (220 IPs) ===" -ForegroundColor Cyan
+Write-Host "=== [STEP 1/4] Discovering lowest-latency Cloudflare WARP IPs (60 IPs across 5 WG subnets) ===" -ForegroundColor Cyan
 & $w disconnect | Out-Null
 Start-Sleep -Seconds 3
 
-$subnets = @(
-    "188.114.96", "188.114.97", "188.114.98", "188.114.99",
-    "162.159.192", "162.159.193", "162.159.195", "162.159.198"
-)
+$subnets = @("188.114.96", "188.114.97", "188.114.98", "188.114.99", "162.159.192")
 $octets = @(1,2,4,8,10,12,15,50,100,150,200,250)
-$allIps = foreach ($s in $subnets) { foreach ($o in $octets) { "$s.$o" } }
+$allIps = @(foreach ($s in $subnets) { foreach ($o in $octets) { "$s.$o" } })
 
 $ipStats = @{}
 foreach ($ip in $allIps) { $ipStats[$ip] = [PSCustomObject]@{ IP = $ip; Sent = 0; Recv = 0; Rtts = [System.Collections.ArrayList]::new() } }
@@ -245,7 +243,7 @@ foreach ($r in $benchRoutes) {
     $deg = Parse-ServiceLogDegraded -StartUtc $winStartUtc -EndUtc $winEndUtc
 
     $udpLossPct = [math]::Round(($udpLost / $udpSent) * 100, 2)
-    $uSorted = $udpRtts | Sort-Object
+    $uSorted = @($udpRtts | Sort-Object)
     $uAvg = if ($uSorted.Count -gt 0) { [math]::Round(($uSorted | Measure-Object -Average).Average, 1) } else { 999 }
     $uP95 = if ($uSorted.Count -gt 0) { $uSorted[[math]::Floor(($uSorted.Count - 1) * 0.95)] } else { 999 }
     $uP99 = if ($uSorted.Count -gt 0) { $uSorted[[math]::Floor(($uSorted.Count - 1) * 0.99)] } else { 999 }
@@ -291,6 +289,10 @@ if ($null -ne $winner) {
         & $w disconnect | Out-Null; & $w tunnel endpoint reset | Out-Null; & $w tunnel protocol reset | Out-Null; & $w connect | Out-Null
         Start-Sleep -Seconds 8
     }
+} else {
+    Write-Warning "No viable candidate found — rolling back to MASQUE AUTO..."
+    & $w disconnect | Out-Null; & $w tunnel endpoint reset | Out-Null; & $w tunnel protocol reset | Out-Null; & $w connect | Out-Null
+    Start-Sleep -Seconds 8
 }
 
 Write-Host "=== FINAL VERIFICATION ===" -ForegroundColor Cyan

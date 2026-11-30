@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Generate Separate Ready-to-Import WireGuard Profiles (.conf) + Offline QR Codes (.png)
+    Generate Separate Ready-to-Import WireGuard Profiles (.conf) + Local QR Codes (.png)
     for Android, iOS, iPadOS & macOS
 .DESCRIPTION
     Creates an isolated Cloudflare WARP WireGuard keypair per device (so multiple devices
@@ -8,12 +8,9 @@
       - Endpoint = 188.114.98.1:500 (Bangkok BKK)
       - DNS      = 1.1.1.2, 1.0.0.2 (Block Malware)
       - MTU      = 1280
-    And if Python is installed, generates offline scannable QR code PNGs (never sends PrivateKeys online).
+    If a working Python installation is available, generates QR code PNGs locally (auto-installing
+    'segno' via pip on first run; PrivateKeys are NEVER sent to any external web service).
     All outputs are saved inside ./results/mobile-profiles/ (gitignored for private key safety).
-.EXAMPLE
-    .\scripts\generate-mobile-wireguard.ps1
-    .\scripts\generate-mobile-wireguard.ps1 -Devices android,ipad,macbook
-    .\scripts\generate-mobile-wireguard.ps1 -Devices android -Endpoint "188.114.99.200:2408"
 #>
 
 param(
@@ -33,7 +30,7 @@ New-Item -ItemType Directory -Force -Path $outDir, $workBase | Out-Null
 
 $wgcfExe = Join-Path $workBase "wgcf.exe"
 
-Write-Host "=== Multi-Device WireGuard Profile & Offline QR Generator ===" -ForegroundColor Cyan
+Write-Host "=== Multi-Device WireGuard Profile & Local QR Generator ===" -ForegroundColor Cyan
 Write-Host "Target Devices: $($Devices -join ', ')"
 Write-Host "Endpoint: $Endpoint | DNS: $Dns | MTU: $Mtu"
 
@@ -61,20 +58,28 @@ foreach ($dev in $Devices) {
     $devWork = Join-Path $workBase $safeDev
     New-Item -ItemType Directory -Force -Path $devWork | Out-Null
 
+    $rawConf = Join-Path $devWork "wgcf-profile.conf"
+    if (Test-Path $rawConf) { Remove-Item $rawConf -Force }
+
     Push-Location $devWork
     try {
         if (-not (Test-Path (Join-Path $devWork "wgcf-account.toml"))) {
             Write-Host "      [$safeDev] Registering new Cloudflare WARP identity..." -ForegroundColor Yellow
-            & $wgcfExe register --accept-tos | Out-Null
+            $regOut = & $wgcfExe register --accept-tos 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "wgcf register failed for '$safeDev' (exit $LASTEXITCODE): $($regOut -join ' ')"
+            }
         } else {
             Write-Host "      [$safeDev] Reusing existing wgcf-account.toml" -ForegroundColor DarkGray
         }
-        & $wgcfExe generate | Out-Null
+        $genOut = & $wgcfExe generate 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "wgcf generate failed for '$safeDev' (exit $LASTEXITCODE): $($genOut -join ' ')"
+        }
     } finally {
         Pop-Location
     }
 
-    $rawConf = Join-Path $devWork "wgcf-profile.conf"
     if (-not (Test-Path $rawConf)) { throw "wgcf-profile.conf was not generated for $safeDev." }
 
     $content = Get-Content $rawConf -Raw
@@ -88,26 +93,33 @@ foreach ($dev in $Devices) {
     Write-Host "      [$safeDev] Saved: $outConf" -ForegroundColor Green
 }
 
-# 3. Generate offline QR codes (PNG) using Python + segno if available
+# 3. Generate local QR codes (PNG) via real Python (filters out Windows Store python.exe stub)
 if (-not $SkipQr) {
+    $ErrorActionPreference = "Continue"
+    $pyOk = $false
     $pyCmd = Get-Command python -ErrorAction SilentlyContinue
-    if ($pyCmd) {
-        Write-Host "[3/3] Generating offline QR codes (PNG) via Python + segno..." -ForegroundColor Cyan
-        $ErrorActionPreference = "Continue"
-        & python -c "import segno" 2>$null
+    if ($pyCmd -and $pyCmd.Source -notmatch "WindowsApps\\python\.exe$") {
+        $null = & $pyCmd.Source --version 2>$null
+        if ($LASTEXITCODE -eq 0) { $pyOk = $true }
+    }
+
+    if ($pyOk) {
+        Write-Host "[3/3] Generating local QR codes (PNG) via Python + segno..." -ForegroundColor Cyan
+        & $pyCmd.Source -c "import segno" 2>$null
         if ($LASTEXITCODE -ne 0) {
-            Write-Host "      Installing lightweight 'segno' QR library..." -ForegroundColor Yellow
-            & python -m pip install --quiet segno
+            Write-Host "      Installing lightweight 'segno' QR library via pip (first run only)..." -ForegroundColor Yellow
+            & $pyCmd.Source -m pip install --quiet segno
         }
+        $pyCode = "import sys, segno, pathlib; txt = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'); segno.make(txt, error='m').save(sys.argv[2], scale=8, border=4)"
         foreach ($item in $createdConfs) {
             $qrOut = Join-Path $outDir "qr-$($item.Device).png"
-            & python -c "import segno, pathlib; txt = pathlib.Path(r'$($item.ConfPath)').read_text(encoding='utf-8'); segno.make(txt, error='m').save(r'$qrOut', scale=8, border=4)"
-            if (Test-Path $qrOut) {
+            & $pyCmd.Source -c $pyCode $item.ConfPath $qrOut
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $qrOut)) {
                 Write-Host "      [$($item.Device)] Saved QR: $qrOut" -ForegroundColor Green
             }
         }
     } else {
-        Write-Host "[3/3] Python not found — skipping QR PNG generation (you can still import the .conf files directly)." -ForegroundColor Yellow
+        Write-Host "[3/3] Working Python not found — skipping QR PNG generation (import .conf files directly into WireGuard)." -ForegroundColor Yellow
     }
 }
 
