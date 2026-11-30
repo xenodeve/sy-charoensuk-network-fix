@@ -135,6 +135,36 @@ flowchart LR
 
 ---
 
+### Phase 6: การทดสอบช่วงพีคหัวค่ำ (Peak Hour: 20:19–20:45 น.) เทียบกับ Off-Peak (03:00–05:00 น.)
+
+เพื่อปิดข้อจำกัดของการทดสอบช่วงดึก เราได้รันชุดทดสอบ **Real UDP STUN 10Hz (`N=1,200` แพ็กเก็ต/เส้นทาง)** และ **Waveform Bufferbloat** ซ้ำในช่วงพีคหัวค่ำ (**20:19–20:45 น.**) ซึ่งคนในหอใช้งานพร้อมกันสูงสุด
+
+#### 6.1 ผล Real UDP STUN 10Hz ช่วงพีค (20:30–20:44 น., `N=1,200` เท่ากันทุกแถว)
+
+| เส้นทาง | Colo | UDP Avg | UDP P95 / P99 | UDP Max | Jitter | UDP Loss | Spike >80 / >120ms | Degraded / Unstable |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **🥇 WG \| `188.114.99.200:2408` (ชนะช่วงพีค)** | **`BKK`** | **37.2 ms** | **45.1 / 69.3 ms** | **111.0 ms** | **4.30 ms** | 2.58% | **9 / 0** | **0 / 0** |
+| **🥈 WG \| `188.114.98.1:500`** | **`BKK`** | 51.1 ms | 115.5 / 153.9 ms | 184.7 ms | 13.00 ms | 1.92% | 201 / 48 | 2 / 3 |
+| *(Control) หอปกติ — ปิด WARP* | `DIRECT` | 37.9 ms | 94.2 / 133.1 ms | 170.7 ms | 4.70 ms | 0.83% | 76 / 27 | — |
+| ❌ WG \| `AUTO` | `SIN` | 92.0 ms | 150.1 / 171.5 ms | 203.7 ms | 22.75 ms | **9.25%** | 679 / 250 | **13 / 12** |
+| ❌ MASQUE \| `AUTO` | `SIN` | 116.5 ms | 166.4 / 196.8 ms | 294.5 ms | 21.64 ms | **9.42%** | **934 / 557** | 0 / 0 |
+
+#### 6.2 ผล Waveform Bufferbloat ช่วงพีค (~20:20 น.)
+
+| ตัวชี้วัด (Peak ~20:20 น.) | หอปกติ (ปิด WARP) | WARP (`188.114.98.1:500`) | ผลต่าง |
+| :--- | :---: | :---: | :--- |
+| **Unloaded Median / Mean / P95** | `36.4` / `31.31` / `39.99 ms` | **`9.4` / `10.46` / `17.20 ms`** | WARP ต่ำกว่า 2.3–3.9 เท่า |
+| **Download Mean / P95 / Max** | `44.61` / `104.09` / **`394.1 ms`** | **`20.79` / `76.06` / `175.2 ms`** | ลด Max Spike เกินครึ่ง |
+| **Upload Mean / P95 / Max** | `38.77` / **`96.68`** / **`460.5 ms`** | **`10.67` / `19.38` / `101.4 ms`** | **Upload P95 นิ่งกว่าเกือบ 5 เท่า** |
+| **Download / Upload Speed** | `102.46 / 107.74 Mbps` | `102.07 / 99.36 Mbps` | แทบไม่ต่าง |
+
+#### 6.3 ข้อค้นพบสำคัญจากการเทียบ Off-Peak (03:00 น.) vs Peak Hour (20:30 น.)
+1. **WARP ค่าเริ่มต้น (`MASQUE AUTO` / `WG AUTO` โซน `SIN`) พังสนิทในช่วงหัวค่ำ:** ปิงพุ่งจาก ~`36 ms` → **`92–116.5 ms`**, **UDP Loss พุ่งเป็น `9.25%–9.42%`**, และมี Spike > 80ms ถึง **`679–934` ครั้งจาก 1,200 แพ็กเก็ต** → ยืนยันว่าการล็อก Endpoint เข้า **กรุงเทพฯ (`BKK`)** เป็นสิ่งจำเป็นอย่างยิ่งในช่วงพีค
+2. **เน็ตหอปกติช่วงหัวค่ำแกว่งหนักขึ้นมาก:** P95 พุ่งจาก `31.7 ms` (ตี 5) → **`94.2 ms`** (2 ทุ่ม), P99 พุ่งเป็น **`133.1 ms`**, และ Upload Bufferbloat พุ่งสูงสุด **`460.5 ms`**
+3. **เหตุผลที่ `188.114.98.1:500` ชนะตอนตี 3 แต่ `188.114.99.200:2408` ชนะตอน 2 ทุ่ม:** ภายใต้ระบบ Multi-WAN `both-addresses` ของหอพัก ปลายทางคนละ IP (`98.1` vs `99.200`) จะแฮชไปออก **WAN คนละเส้น** ทำให้ความนิ่งขึ้นอยู่กับโหลดของลูกบ้านบน WAN เส้นนั้นในแต่ละช่วงเวลา — ช่วง 2 ทุ่ม `188.114.99.200:2408` ทำ **P95 `45.1 ms` / P99 `69.3 ms` / `0` Spike > 120ms** ซึ่งนิ่งกว่าเน็ตหอปกติ (`P95 94.2 ms / P99 133.1 ms`) เกือบ 2 เท่า! ดังนั้นหากช่วงเวลาใดเส้นหนึ่งเริ่มหน่วง ให้สลับระหว่าง `BKK-Primary` (`98.1:500`) กับ `BKK-Backup` (`99.200:2408`) ผ่าน `switch-route.ps1` ได้ทันที
+
+---
+
 ## 4. สรุปการตั้งค่าที่ปรับจูนแล้วบนเครื่อง (Applied Configuration)
 
 1. **Windows NIC Metric:** ปรับ `Radmin VPN` (`ifIndex 19`) → Metric `500` เพื่อให้ WARP ยึด `Ethernet 2` (Metric `25`) เป็นอินเทอร์เฟซหลัก
@@ -177,6 +207,7 @@ flowchart LR
 - **สคริปต์ Benchmark 6 เส้นทาง:** [`scripts/benchmark-routes.ps1`](../scripts/benchmark-routes.ps1)
 - **สคริปต์ Benchmark จำลอง Valorant (10Hz UDP):** [`scripts/benchmark-gaming-udp.ps1`](../scripts/benchmark-gaming-udp.ps1)
 - **ผลสรุป Phase 3 (CSV):** [`data/phase3_route_summary.csv`](../data/phase3_route_summary.csv)
-- **ผลสรุป Phase 4 Valorant (CSV):** [`data/phase4_gaming_udp_summary.csv`](../data/phase4_gaming_udp_summary.csv)
-- **Waveform Bufferbloat (WARP):** [`data/waveform_warp_bkk500.csv`](../data/waveform_warp_bkk500.csv)
-- **Waveform Bufferbloat (หอปกติ):** [`data/waveform_dorm_normal.csv`](../data/waveform_dorm_normal.csv)
+- **ผลสรุป Phase 4 Valorant (Off-Peak CSV):** [`data/phase4_gaming_udp_summary.csv`](../data/phase4_gaming_udp_summary.csv)
+- **ผลสรุป Phase 6 ช่วงพีค 20:30 น. (CSV):** [`data/peak_hour_gaming_udp_summary.csv`](../data/peak_hour_gaming_udp_summary.csv) และ [`data/peak_hour_per_wan_udp.csv`](../data/peak_hour_per_wan_udp.csv)
+- **Waveform Bufferbloat (Off-Peak 03:37 น.):** [`data/waveform_warp_bkk500.csv`](../data/waveform_warp_bkk500.csv) vs [`data/waveform_dorm_normal.csv`](../data/waveform_dorm_normal.csv)
+- **Waveform Bufferbloat (Peak 20:20 น.):** [`data/waveform_warp_bkk500_peak.csv`](../data/waveform_warp_bkk500_peak.csv) vs [`data/waveform_dorm_peak.csv`](../data/waveform_dorm_peak.csv)
